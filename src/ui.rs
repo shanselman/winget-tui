@@ -1192,6 +1192,10 @@ fn sort_header(label: &str, field: SortField, active: SortField, dir: SortDir) -
 /// Truncate `s` to at most `max` **display columns**, appending '…' if truncated.
 /// Uses Unicode display widths so CJK characters (width 2) are counted correctly.
 fn truncate(s: &str, max: usize) -> Cow<'_, str> {
+    if max == 0 {
+        return Cow::Borrowed("");
+    }
+
     // Fast path: every Unicode code point occupies at least as many bytes as
     // display columns (ASCII: 1 byte = 1 col; multi-byte sequences: ≥2 bytes,
     // 1–2 display cols).  So if byte length ≤ max the string fits for certain,
@@ -1571,9 +1575,8 @@ mod tests {
     }
 
     #[test]
-    fn truncate_zero_max_over_limit_returns_just_ellipsis() {
-        // budget = max.saturating_sub(1) = 0, so no characters fit before the ellipsis.
-        assert_eq!(truncate("hello", 0), "\u{2026}");
+    fn truncate_zero_max_returns_empty() {
+        assert_eq!(truncate("hello", 0), "");
     }
 
     #[test]
