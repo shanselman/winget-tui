@@ -1192,6 +1192,10 @@ fn sort_header(label: &str, field: SortField, active: SortField, dir: SortDir) -
 /// Truncate `s` to at most `max` **display columns**, appending '…' if truncated.
 /// Uses Unicode display widths so CJK characters (width 2) are counted correctly.
 fn truncate(s: &str, max: usize) -> Cow<'_, str> {
+    if max == 0 {
+        return Cow::Borrowed("");
+    }
+
     // Fast path: every Unicode code point occupies at least as many bytes as
     // display columns (ASCII: 1 byte = 1 col; multi-byte sequences: ≥2 bytes,
     // 1–2 display cols).  So if byte length ≤ max the string fits for certain,
@@ -1565,6 +1569,17 @@ mod tests {
     }
 
     #[test]
+    fn truncate_empty_string_returns_empty() {
+        assert_eq!(truncate("", 10), "");
+        assert_eq!(truncate("", 0), "");
+    }
+
+    #[test]
+    fn truncate_zero_max_returns_empty() {
+        assert_eq!(truncate("hello", 0), "");
+    }
+
+    #[test]
     fn sort_header_returns_plain_label_when_inactive() {
         assert_eq!(
             sort_header("Version", SortField::Version, SortField::Name, SortDir::Asc),
@@ -1722,5 +1737,19 @@ mod tests {
         // With max=4: "你好" (4) fits on one line, "世界" on the next
         let lines = word_wrap("你好世界", 4);
         assert_eq!(lines, vec!["你好", "世界"]);
+    }
+
+    #[test]
+    fn word_wrap_blank_line_between_paragraphs_preserved() {
+        // `str::lines()` yields an empty string for a blank line, which must
+        // surface as its own empty output line rather than being dropped.
+        let lines = word_wrap("first\n\nsecond", 80);
+        assert_eq!(lines, vec!["first", "", "second"]);
+    }
+
+    #[test]
+    fn word_wrap_width_one_force_breaks_each_character() {
+        let lines = word_wrap("abc", 1);
+        assert_eq!(lines, vec!["a", "b", "c"]);
     }
 }
