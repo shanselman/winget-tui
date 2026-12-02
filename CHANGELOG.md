@@ -7,6 +7,16 @@ Versions match the `v<major>.<minor>.<patch>` tags in git.
 
 ---
 
+## [0.15.1] – 2026-12-01
+
+### Added
+- Use `h` and `l` to switch views.
+
+### Other
+- Updated compatible transitive dependencies and expanded test coverage.
+
+---
+
 ## [0.15.0] – 2026-11-07
 
 ### Added
