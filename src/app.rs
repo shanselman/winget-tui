@@ -245,6 +245,27 @@ fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
     version_key(a).cmp(&version_key(b))
 }
 
+/// Case-insensitive substring search used for the local package filter.
+/// Package names and IDs are almost always pure ASCII, so this takes a
+/// zero-allocation ASCII-only fast path in that common case and only falls
+/// back to the `to_lowercase()` comparison (via the precomputed
+/// `query_lower`) when the haystack contains non-ASCII bytes.
+fn contains_ignore_case(haystack: &str, query: &str, query_lower: &str) -> bool {
+    if haystack.is_ascii() && query.is_ascii() {
+        let hay = haystack.as_bytes();
+        let needle = query.as_bytes();
+        if needle.is_empty() {
+            return true;
+        }
+        needle.len() <= hay.len()
+            && hay
+                .windows(needle.len())
+                .any(|w| w.eq_ignore_ascii_case(needle))
+    } else {
+        haystack.to_lowercase().contains(query_lower)
+    }
+}
+
 impl App {
     fn annotate_pins(packages: &mut [Package], pins: Vec<PackagePin>) {
         let pin_map: HashMap<String, _> = pins
@@ -322,9 +343,11 @@ impl App {
             }
         }
         if self.mode != AppMode::Search && !self.local_filter.is_empty() {
-            let query = self.local_filter.to_lowercase();
+            let query = &self.local_filter;
+            let query_lower = query.to_lowercase();
             self.filtered_packages.retain(|pkg| {
-                pkg.name.to_lowercase().contains(&query) || pkg.id.to_lowercase().contains(&query)
+                contains_ignore_case(&pkg.name, query, &query_lower)
+                    || contains_ignore_case(&pkg.id, query, &query_lower)
             });
         }
         if self.mode != AppMode::Search {
@@ -2185,6 +2208,35 @@ mod tests {
     #[test]
     fn version_key_equal_strings_produce_equal_keys() {
         assert_eq!(version_key("1.2.3"), version_key("1.2.3"));
+    }
+
+    // ── contains_ignore_case ─────────────────────────────────────────────────
+
+    #[test]
+    fn contains_ignore_case_matches_mixed_case_ascii() {
+        assert!(contains_ignore_case("Google Chrome", "CHROME", "chrome"));
+    }
+
+    #[test]
+    fn contains_ignore_case_no_match_returns_false() {
+        assert!(!contains_ignore_case("Google Chrome", "firefox", "firefox"));
+    }
+
+    #[test]
+    fn contains_ignore_case_empty_query_always_matches() {
+        assert!(contains_ignore_case("anything", "", ""));
+    }
+
+    #[test]
+    fn contains_ignore_case_query_longer_than_haystack_does_not_match() {
+        assert!(!contains_ignore_case("hi", "hello", "hello"));
+    }
+
+    #[test]
+    fn contains_ignore_case_falls_back_for_non_ascii_haystack() {
+        // "café" is non-ASCII, so this exercises the to_lowercase() fallback path.
+        assert!(contains_ignore_case("Café Deluxe", "café", "café"));
+        assert!(!contains_ignore_case("Café Deluxe", "tea", "tea"));
     }
 
     #[test]
