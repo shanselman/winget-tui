@@ -277,6 +277,15 @@ impl CliBackend {
         ]
     }
 
+    /// Case-insensitive `&str` comparison without allocating lowercased copies.
+    /// Compares ASCII-lowercased bytes pairwise via the iterator adaptors, so
+    /// no heap allocation occurs regardless of string length.
+    fn cmp_ascii_ignore_case(a: &str, b: &str) -> Ordering {
+        a.bytes()
+            .map(|c| c.to_ascii_lowercase())
+            .cmp(b.bytes().map(|c| c.to_ascii_lowercase()))
+    }
+
     fn compare_versions_like(a: &str, b: &str) -> Ordering {
         let a = a.trim();
         let b = b.trim();
@@ -288,29 +297,24 @@ impl CliBackend {
             _ => {}
         }
 
-        let parse_parts = |s: &str| {
-            s.split(['.', '-', '_'])
-                .map(|part| {
-                    part.parse::<u64>()
-                        .map(|n| (Some(n), String::new()))
-                        .unwrap_or((None, part.to_ascii_lowercase()))
-                })
-                .collect::<Vec<_>>()
-        };
-
-        let a_parts = parse_parts(a);
-        let b_parts = parse_parts(b);
-        for (left, right) in a_parts.iter().zip(b_parts.iter()) {
-            let ord = match (left.0, right.0) {
+        // Walk the split iterators directly instead of collecting into
+        // `Vec<(Option<u64>, String)>` per side: this avoids a heap
+        // allocation per version component on every comparison, which adds
+        // up since `dedupe_packages` calls this for every candidate match
+        // on every package list refresh.
+        for (a_part, b_part) in a.split(['.', '-', '_']).zip(b.split(['.', '-', '_'])) {
+            let ord = match (a_part.parse::<u64>().ok(), b_part.parse::<u64>().ok()) {
                 (Some(l), Some(r)) => l.cmp(&r),
-                _ => left.1.cmp(&right.1),
+                _ => Self::cmp_ascii_ignore_case(a_part, b_part),
             };
             if ord != Ordering::Equal {
                 return ord;
             }
         }
 
-        a_parts.len().cmp(&b_parts.len())
+        let a_count = a.split(['.', '-', '_']).count();
+        let b_count = b.split(['.', '-', '_']).count();
+        a_count.cmp(&b_count)
     }
 
     fn prefer_package(candidate: &Package, existing: &Package) -> bool {
@@ -1445,6 +1449,18 @@ Google Chrome                  Google.Chrome               131.0.6  winget
         assert_eq!(
             CliBackend::compare_versions_like("1.0.0", "1.0"),
             Ordering::Greater
+        );
+    }
+
+    #[test]
+    fn compare_versions_like_non_numeric_segments_compare_case_insensitively() {
+        assert_eq!(
+            CliBackend::compare_versions_like("1.0-BETA", "1.0-beta"),
+            Ordering::Equal
+        );
+        assert_eq!(
+            CliBackend::compare_versions_like("1.0-Alpha", "1.0-beta"),
+            Ordering::Less
         );
     }
 
