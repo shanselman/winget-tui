@@ -338,32 +338,24 @@ impl App {
         match self.sort_field {
             SortField::None => {}
             SortField::Name => {
-                self.filtered_packages
-                    .sort_by_cached_key(|p| p.name.to_lowercase());
-                if self.sort_dir == SortDir::Desc {
-                    self.filtered_packages.reverse();
-                }
+                Self::sort_then_reverse(&mut self.filtered_packages, self.sort_dir, |p| {
+                    p.name.to_lowercase()
+                })
             }
             SortField::Id => {
-                self.filtered_packages
-                    .sort_by_cached_key(|p| p.id.to_lowercase());
-                if self.sort_dir == SortDir::Desc {
-                    self.filtered_packages.reverse();
-                }
+                Self::sort_then_reverse(&mut self.filtered_packages, self.sort_dir, |p| {
+                    p.id.to_lowercase()
+                })
             }
             SortField::Version => {
-                self.filtered_packages
-                    .sort_by_cached_key(|pkg| version_key(&pkg.version));
-                if self.sort_dir == SortDir::Desc {
-                    self.filtered_packages.reverse();
-                }
+                Self::sort_then_reverse(&mut self.filtered_packages, self.sort_dir, |pkg| {
+                    version_key(&pkg.version)
+                })
             }
             SortField::Publisher => {
-                self.filtered_packages
-                    .sort_by_cached_key(|p| p.publisher.to_lowercase());
-                if self.sort_dir == SortDir::Desc {
-                    self.filtered_packages.reverse();
-                }
+                Self::sort_then_reverse(&mut self.filtered_packages, self.sort_dir, |p| {
+                    p.publisher.to_lowercase()
+                })
             }
             SortField::Size => {
                 if self.sort_dir == SortDir::Asc {
@@ -385,6 +377,20 @@ impl App {
         // This matters when the list shrinks (e.g. filter change, source switch)
         // and the old viewport offset would be past the end of the new list.
         self.ensure_selection_visible();
+    }
+
+    /// Sorts `packages` ascending by `key_fn`, then reverses the result when
+    /// `dir` is [`SortDir::Desc`]. Shared by the sort arms in `apply_filter`
+    /// that use a simple ascending-key-then-reverse pattern.
+    fn sort_then_reverse<K: Ord>(
+        packages: &mut [Package],
+        dir: SortDir,
+        key_fn: impl FnMut(&Package) -> K,
+    ) {
+        packages.sort_by_cached_key(key_fn);
+        if dir == SortDir::Desc {
+            packages.reverse();
+        }
     }
 
     pub fn selected_package(&self) -> Option<&Package> {
