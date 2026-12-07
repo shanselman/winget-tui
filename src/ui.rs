@@ -216,22 +216,8 @@ fn draw_package_list(f: &mut Frame, app: &mut App, area: Rect) {
 
     let title = match app.mode {
         AppMode::Search => "Search Results".to_string(),
-        AppMode::Installed => {
-            let sel = app.selected_packages.len();
-            if sel > 0 {
-                format!("Installed -- {} selected", sel)
-            } else {
-                "Installed".to_string()
-            }
-        }
-        AppMode::Upgrades => {
-            let sel = app.selected_packages.len();
-            if sel > 0 {
-                format!("Upgrades -- {} selected", sel)
-            } else {
-                "Upgrades".to_string()
-            }
-        }
+        AppMode::Installed => title_with_selection("Installed", app.selected_packages.len()),
+        AppMode::Upgrades => title_with_selection("Upgrades", app.selected_packages.len()),
     };
     let title = if app.mode != AppMode::Search {
         match app.pin_filter {
@@ -327,12 +313,7 @@ fn draw_package_list(f: &mut Frame, app: &mut App, area: Rect) {
                     theme::success_text(palette)
                 };
                 vec![
-                    Cell::from(format!(
-                        "{}{}{}",
-                        prefix,
-                        pkg.pin_state.short_marker(),
-                        truncate(&pkg.name, 18)
-                    )),
+                    name_cell(prefix, pkg.pin_state.short_marker(), &pkg.name, 18),
                     Cell::from(truncate(&pkg.id, 25)),
                     Cell::from(pkg.version.as_str()),
                     Cell::from(Span::styled(&pkg.available_version, available_style)),
@@ -347,12 +328,7 @@ fn draw_package_list(f: &mut Frame, app: &mut App, area: Rect) {
                 ]
             } else if app.mode == AppMode::Installed {
                 vec![
-                    Cell::from(format!(
-                        "{}{}{}",
-                        prefix,
-                        pkg.pin_state.short_marker(),
-                        truncate(&pkg.name, 18)
-                    )),
+                    name_cell(prefix, pkg.pin_state.short_marker(), &pkg.name, 18),
                     Cell::from(truncate(&pkg.id, 28)),
                     Cell::from(pkg.version.as_str()),
                     Cell::from(truncate(&pkg.publisher, 26)),
@@ -366,12 +342,7 @@ fn draw_package_list(f: &mut Frame, app: &mut App, area: Rect) {
                 ]
             } else {
                 vec![
-                    Cell::from(format!(
-                        "{}{}{}",
-                        prefix,
-                        pkg.pin_state.short_marker(),
-                        truncate(&pkg.name, 18)
-                    )),
+                    name_cell(prefix, pkg.pin_state.short_marker(), &pkg.name, 18),
                     Cell::from(truncate(&pkg.id, 28)),
                     Cell::from(pkg.version.as_str()),
                     Cell::from(truncate(&pkg.publisher, 26)),
@@ -1189,6 +1160,36 @@ fn sort_header(label: &str, field: SortField, active: SortField, dir: SortDir) -
     }
 }
 
+/// Build the "name" column cell for a package row as `prefix + pin marker +
+/// truncated name`, without forcing a heap allocation via `format!`. Each
+/// piece is passed to the cell as its own `Span`, so the `Cow::Borrowed` fast
+/// path of [`truncate`] stays effective instead of being defeated by
+/// `format!` always producing an owned `String`. This matters because every
+/// visible row is rebuilt on every redraw.
+fn name_cell<'a>(
+    prefix: &'static str,
+    marker: &'static str,
+    name: &'a str,
+    max: usize,
+) -> Cell<'a> {
+    Cell::from(Line::from(vec![
+        Span::raw(prefix),
+        Span::raw(marker),
+        Span::raw(truncate(name, max)),
+    ]))
+}
+
+/// Build a package-list panel title, appending a "-- N selected" suffix when
+/// one or more rows are marked. Shared by the `Installed` and `Upgrades`
+/// modes, which otherwise duplicated this exact formatting logic.
+fn title_with_selection(label: &str, selected: usize) -> String {
+    if selected > 0 {
+        format!("{label} -- {selected} selected")
+    } else {
+        label.to_string()
+    }
+}
+
 /// Truncate `s` to at most `max` **display columns**, appending '…' if truncated.
 /// Uses Unicode display widths so CJK characters (width 2) are counted correctly.
 fn truncate(s: &str, max: usize) -> Cow<'_, str> {
@@ -1577,6 +1578,19 @@ mod tests {
     #[test]
     fn truncate_zero_max_returns_empty() {
         assert_eq!(truncate("hello", 0), "");
+    }
+
+    #[test]
+    fn title_with_selection_plain_label_when_none_selected() {
+        assert_eq!(title_with_selection("Installed", 0), "Installed");
+    }
+
+    #[test]
+    fn title_with_selection_appends_count_when_some_selected() {
+        assert_eq!(
+            title_with_selection("Upgrades", 3),
+            "Upgrades -- 3 selected"
+        );
     }
 
     #[test]
