@@ -2262,6 +2262,176 @@ mod tests {
         assert_eq!(app.table_state.offset(), 2); // scrolled up by 3
     }
 
+    #[tokio::test]
+    async fn mouse_wheel_down_scrolls_viewport_not_selection() {
+        let mut app = make_app_with_pkgs(10);
+        app.layout.package_list = rect(0, 10, 40, 12);
+        app.selected = 2;
+        *app.table_state.offset_mut() = 0;
+
+        let _ = handle_mouse(
+            &mut app,
+            MouseEvent {
+                kind: MouseEventKind::ScrollDown,
+                column: 5,
+                row: 12,
+                modifiers: KeyModifiers::NONE,
+            },
+        );
+
+        // Selection should NOT move — only the viewport offset changes
+        assert_eq!(app.selected, 2);
+        assert_eq!(app.table_state.offset(), 3); // scrolled down by 3
+    }
+
+    #[tokio::test]
+    async fn mouse_wheel_down_clamps_to_last_index() {
+        let mut app = make_app_with_pkgs(5);
+        app.layout.package_list = rect(0, 10, 40, 12);
+        *app.table_state.offset_mut() = 3;
+
+        let _ = handle_mouse(
+            &mut app,
+            MouseEvent {
+                kind: MouseEventKind::ScrollDown,
+                column: 5,
+                row: 12,
+                modifiers: KeyModifiers::NONE,
+            },
+        );
+
+        // Offset must clamp to the last valid index (len - 1), not overshoot
+        assert_eq!(app.table_state.offset(), 4);
+    }
+
+    #[tokio::test]
+    async fn mouse_wheel_up_in_detail_panel_scrolls_detail() {
+        let mut app = make_app_with_pkgs(5);
+        app.layout.package_list = rect(0, 10, 40, 12);
+        app.layout.detail_panel = rect(41, 10, 40, 12);
+        app.layout.detail_panel.height = 10;
+        app.detail_content_lines = 20;
+        app.detail_scroll = 5;
+
+        let _ = handle_mouse(
+            &mut app,
+            MouseEvent {
+                kind: MouseEventKind::ScrollUp,
+                column: 45,
+                row: 12,
+                modifiers: KeyModifiers::NONE,
+            },
+        );
+
+        assert_eq!(app.detail_scroll, 2); // scrolled up by 3
+    }
+
+    #[tokio::test]
+    async fn mouse_wheel_down_in_detail_panel_scrolls_detail() {
+        let mut app = make_app_with_pkgs(5);
+        app.layout.package_list = rect(0, 10, 40, 12);
+        app.layout.detail_panel = rect(41, 10, 40, 12);
+        app.layout.detail_panel.height = 10;
+        app.detail_content_lines = 20;
+        app.detail_scroll = 0;
+
+        let _ = handle_mouse(
+            &mut app,
+            MouseEvent {
+                kind: MouseEventKind::ScrollDown,
+                column: 45,
+                row: 12,
+                modifiers: KeyModifiers::NONE,
+            },
+        );
+
+        assert_eq!(app.detail_scroll, 3); // scrolled down by 3
+    }
+
+    #[tokio::test]
+    async fn mouse_right_click_on_package_list_selects_row() {
+        let mut app = make_app_with_pkgs(20);
+        app.layout.package_list = rect(0, 10, 40, 12);
+        app.layout.list_content_y = 13;
+        *app.table_state.offset_mut() = 5;
+        app.selected = 0;
+        let click_row = app.layout.list_content_y + 2;
+
+        let _ = handle_mouse(
+            &mut app,
+            MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Right),
+                column: 5,
+                row: click_row,
+                modifiers: KeyModifiers::NONE,
+            },
+        );
+
+        assert_eq!(app.selected, 7);
+    }
+
+    #[tokio::test]
+    async fn mouse_right_click_outside_package_list_does_not_change_selection() {
+        let mut app = make_app_with_pkgs(20);
+        app.layout.package_list = rect(0, 10, 40, 12);
+        app.selected = 3;
+
+        let _ = handle_mouse(
+            &mut app,
+            MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Right),
+                column: 90,
+                row: 90,
+                modifiers: KeyModifiers::NONE,
+            },
+        );
+
+        assert_eq!(app.selected, 3);
+    }
+
+    #[tokio::test]
+    async fn mouse_drag_on_scrollbar_jumps_selection() {
+        let mut app = make_app_with_pkgs(20);
+        app.layout.package_list = rect(0, 5, 40, 12);
+        app.selected = 0;
+        let scrollbar_col = app.layout.package_list.x + app.layout.package_list.width - 1;
+        let drag_row = app.layout.package_list.y + 6;
+
+        let _ = handle_mouse(
+            &mut app,
+            MouseEvent {
+                kind: MouseEventKind::Drag(MouseButton::Left),
+                column: scrollbar_col,
+                row: drag_row,
+                modifiers: KeyModifiers::NONE,
+            },
+        );
+
+        // Dragging mid-track should move the selection away from the start
+        assert!(app.selected > 0);
+    }
+
+    #[tokio::test]
+    async fn mouse_drag_on_scrollbar_is_noop_when_list_empty() {
+        let mut app = make_app();
+        app.layout.package_list = rect(0, 5, 40, 12);
+        app.selected = 0;
+        let scrollbar_col = app.layout.package_list.x + app.layout.package_list.width - 1;
+        let drag_row = app.layout.package_list.y + 6;
+
+        let _ = handle_mouse(
+            &mut app,
+            MouseEvent {
+                kind: MouseEventKind::Drag(MouseButton::Left),
+                column: scrollbar_col,
+                row: drag_row,
+                modifiers: KeyModifiers::NONE,
+            },
+        );
+
+        assert_eq!(app.selected, 0);
+    }
+
     // ── switch_view caching and state ─────────────────────────────────────────
 
     #[test]
