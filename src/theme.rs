@@ -511,4 +511,122 @@ mod tests {
         assert_eq!(theme.on_install, Color::Rgb(240, 240, 240));
         assert_eq!(theme.on_danger, Color::Rgb(30, 30, 30));
     }
+
+    #[test]
+    fn style_helpers_use_expected_roles_and_modifiers() {
+        let theme = Theme::original();
+
+        assert_eq!(root(&theme).fg, Some(theme.text_primary));
+        assert_eq!(root(&theme).bg, Some(theme.background));
+
+        assert_eq!(surface(&theme).fg, Some(theme.text_primary));
+        assert_eq!(surface(&theme).bg, Some(theme.surface));
+
+        assert_eq!(secondary(&theme).fg, Some(theme.text_secondary));
+        assert_eq!(secondary(&theme).bg, Some(theme.background));
+        assert!(!secondary(&theme).add_modifier.contains(Modifier::DIM));
+
+        assert_eq!(surface_secondary(&theme).fg, Some(theme.text_secondary));
+        assert_eq!(surface_secondary(&theme).bg, Some(theme.surface));
+        assert!(!surface_secondary(&theme)
+            .add_modifier
+            .contains(Modifier::DIM));
+
+        assert_eq!(success_text(&theme).fg, Some(theme.success));
+        assert_eq!(success_text(&theme).bg, Some(theme.background));
+
+        assert_eq!(info_text(&theme).fg, Some(theme.info));
+        assert_eq!(info_text(&theme).bg, Some(theme.background));
+
+        assert_eq!(border_focused(&theme).fg, Some(theme.accent));
+        assert_eq!(border_focused(&theme).bg, Some(theme.background));
+
+        assert_eq!(border_unfocused(&theme).fg, Some(theme.accent_dim));
+        assert_eq!(border_unfocused(&theme).bg, Some(theme.background));
+
+        assert_eq!(selected_row(&theme).fg, Some(theme.on_accent));
+        assert_eq!(selected_row(&theme).bg, Some(theme.accent));
+        assert!(selected_row(&theme).add_modifier.contains(Modifier::BOLD));
+
+        assert_eq!(marked_row(&theme).fg, Some(theme.success));
+        assert_eq!(marked_row(&theme).bg, Some(theme.background));
+        assert!(marked_row(&theme).add_modifier.contains(Modifier::BOLD));
+
+        assert_eq!(table_header(&theme).fg, Some(theme.accent));
+        assert_eq!(table_header(&theme).bg, Some(theme.background));
+        assert!(table_header(&theme).add_modifier.contains(Modifier::BOLD));
+
+        assert_eq!(title(&theme).fg, Some(theme.text_primary));
+        assert_eq!(title(&theme).bg, Some(theme.background));
+        assert!(title(&theme).add_modifier.contains(Modifier::BOLD));
+
+        assert_eq!(detail_label(&theme).fg, Some(theme.accent));
+        assert_eq!(detail_label(&theme).bg, Some(theme.background));
+        assert!(detail_label(&theme).add_modifier.contains(Modifier::BOLD));
+
+        assert_eq!(navbar_active(&theme).fg, Some(theme.on_accent));
+        assert_eq!(navbar_active(&theme).bg, Some(theme.accent));
+        assert!(navbar_active(&theme).add_modifier.contains(Modifier::BOLD));
+
+        assert_eq!(navbar_inactive(&theme), secondary(&theme));
+
+        assert_eq!(status_normal(&theme), surface(&theme));
+
+        assert_eq!(status_loading(&theme).fg, Some(theme.accent));
+        assert_eq!(status_loading(&theme).bg, Some(theme.surface));
+
+        assert_eq!(status_error(&theme).fg, Some(theme.error));
+        assert_eq!(status_error(&theme).bg, Some(theme.surface));
+
+        assert_eq!(action_install(&theme).fg, Some(theme.on_install));
+        assert_eq!(action_install(&theme).bg, Some(theme.install));
+        assert!(action_install(&theme).add_modifier.contains(Modifier::BOLD));
+
+        assert_eq!(action_confirm(&theme).fg, Some(theme.on_success));
+        assert_eq!(action_confirm(&theme).bg, Some(theme.success));
+        assert!(action_confirm(&theme).add_modifier.contains(Modifier::BOLD));
+
+        assert_eq!(action_key(&theme).fg, Some(theme.on_accent));
+        assert_eq!(action_key(&theme).bg, Some(theme.accent));
+        assert!(action_key(&theme).add_modifier.contains(Modifier::BOLD));
+
+        assert_eq!(action_danger(&theme).fg, Some(theme.on_danger));
+        assert_eq!(action_danger(&theme).bg, Some(theme.danger));
+        assert!(action_danger(&theme).add_modifier.contains(Modifier::BOLD));
+
+        assert_eq!(source_winget(&theme).fg, Some(theme.on_info));
+        assert_eq!(source_winget(&theme).bg, Some(theme.info));
+        assert!(source_winget(&theme).add_modifier.contains(Modifier::BOLD));
+
+        assert_eq!(source_msstore(&theme).fg, Some(theme.on_selection));
+        assert_eq!(source_msstore(&theme).bg, Some(theme.selection));
+        assert!(source_msstore(&theme).add_modifier.contains(Modifier::BOLD));
+
+        assert_eq!(help_section(&theme).fg, Some(theme.accent));
+        assert_eq!(help_section(&theme).bg, Some(theme.surface));
+        assert!(help_section(&theme).add_modifier.contains(Modifier::BOLD));
+
+        assert_eq!(help_key(&theme).fg, Some(theme.info));
+        assert_eq!(help_key(&theme).bg, Some(theme.surface));
+    }
+
+    #[test]
+    fn secondary_styles_dim_when_color_is_reset() {
+        let theme = Theme::terminal();
+        assert!(secondary(&theme).add_modifier.contains(Modifier::DIM));
+        assert!(surface_secondary(&theme)
+            .add_modifier
+            .contains(Modifier::DIM));
+    }
+
+    #[test]
+    fn logo_lines_has_three_rows_of_expected_width() {
+        let theme = Theme::original();
+        let lines = logo_lines(&theme);
+        assert_eq!(lines.len(), 3);
+        for line in &lines {
+            let span_count: usize = line.spans.len();
+            assert_eq!(span_count, 31);
+        }
+    }
 }
