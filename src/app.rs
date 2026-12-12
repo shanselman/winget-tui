@@ -216,10 +216,19 @@ impl PartialOrd for VersionPart {
 }
 
 fn version_key(v: &str) -> Vec<VersionPart> {
+    // Skip the `to_string()` heap allocation for numeric segments: `src` is only
+    // ever consulted when `num` is `None` (see `VersionPart::cmp`), so numeric
+    // segments can leave it empty instead of cloning the parsed digits.
     v.split(['.', '-', '+'])
-        .map(|part| VersionPart {
-            num: part.parse::<u64>().ok(),
-            src: part.to_string(),
+        .map(|part| match part.parse::<u64>() {
+            Ok(n) => VersionPart {
+                num: Some(n),
+                src: String::new(),
+            },
+            Err(_) => VersionPart {
+                num: None,
+                src: part.to_string(),
+            },
         })
         .collect()
 }
@@ -2185,6 +2194,17 @@ mod tests {
     #[test]
     fn version_key_equal_strings_produce_equal_keys() {
         assert_eq!(version_key("1.2.3"), version_key("1.2.3"));
+    }
+
+    #[test]
+    fn version_key_numeric_segments_leave_src_empty() {
+        // Numeric segments should not populate `src` with the parsed digits,
+        // since `VersionPart::cmp` never reads `src` when `num` is `Some`.
+        let key = version_key("1.2.3");
+        for part in &key {
+            assert_eq!(part.num, Some(part.num.unwrap()));
+            assert_eq!(part.src, "");
+        }
     }
 
     #[test]
