@@ -425,6 +425,8 @@ mod tests {
     fn pin_state_helpers() {
         assert!(!PinState::None.is_pinned());
         assert!(PinState::Pinned.is_pinned());
+        assert_eq!(PinState::None.label(), "Not pinned");
+        assert_eq!(PinState::Pinned.label(), "Pinned for upgrade-all");
         assert_eq!(PinState::Blocking.label(), "Blocked from upgrades");
         assert_eq!(
             PinState::Gating("1.2.*".to_string()).label(),
@@ -473,6 +475,8 @@ mod tests {
         assert_eq!(InstallScope::Unknown.as_arg(), None);
         assert_eq!(InstallScope::User.label(), "User");
         assert_eq!(InstallScope::Machine.label(), "Machine");
+        assert_eq!(InstallScope::Both.label(), "Both");
+        assert_eq!(InstallScope::Unknown.label(), "Unknown");
     }
 
     // ── Package::is_truncated ─────────────────────────────────────────────────
