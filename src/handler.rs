@@ -1276,6 +1276,54 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn handle_confirm_lowercase_y_accepts_and_runs_operation() {
+        let mut app = make_app();
+        app.confirm = Some(ConfirmDialog {
+            message: "Upgrade Foo?".into(),
+            operation: Operation::Upgrade {
+                id: "Foo".into(),
+                scope: InstallScope::Unknown,
+            },
+        });
+        let _ = handle_confirm(&mut app, KeyCode::Char('y'));
+        assert!(app.confirm.is_none(), "confirm should be cleared on 'y'");
+        assert!(app.loading, "accepting a confirm should start loading");
+        assert_eq!(app.status_message, "Upgrading Foo...");
+    }
+
+    #[tokio::test]
+    async fn handle_confirm_uppercase_y_accepts_and_runs_operation() {
+        let mut app = make_app();
+        app.confirm = Some(ConfirmDialog {
+            message: "Uninstall Bar?".into(),
+            operation: Operation::Uninstall {
+                id: "Bar".into(),
+                source: None,
+                scope: InstallScope::Unknown,
+            },
+        });
+        let _ = handle_confirm(&mut app, KeyCode::Char('Y'));
+        assert!(app.confirm.is_none(), "confirm should be cleared on 'Y'");
+        assert!(app.loading, "accepting a confirm should start loading");
+        assert_eq!(app.status_message, "Uninstalling Bar...");
+    }
+
+    #[test]
+    fn handle_confirm_uppercase_n_cancels_dialog() {
+        let mut app = make_app();
+        app.confirm = Some(ConfirmDialog {
+            message: "Upgrade Foo?".into(),
+            operation: Operation::Upgrade {
+                id: "Foo".into(),
+                scope: InstallScope::Unknown,
+            },
+        });
+        let _ = handle_confirm(&mut app, KeyCode::Char('N'));
+        assert!(app.confirm.is_none(), "confirm should be cleared on 'N'");
+        assert_eq!(app.status_message, "Cancelled");
+    }
+
     // ── handle_search_input ──────────────────────────────────────────────────
 
     #[test]
