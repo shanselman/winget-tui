@@ -242,6 +242,12 @@ fn draw_package_list(f: &mut Frame, app: &mut App, area: Rect) {
     } else {
         title
     };
+    let grouped = app.group_by_publisher && app.mode != AppMode::Search;
+    let title = if grouped {
+        format!("{title} -- by publisher")
+    } else {
+        title
+    };
 
     let header_cells: Vec<Cow<'_, str>> = if app.mode == AppMode::Upgrades {
         let dir = app.sort_dir;
@@ -266,6 +272,7 @@ fn draw_package_list(f: &mut Frame, app: &mut App, area: Rect) {
             sort_header("Version", SortField::Version, app.sort_field, dir),
             sort_header("Publisher", SortField::Publisher, app.sort_field, dir),
             sort_header("Est.Size", SortField::Size, app.sort_field, dir),
+            sort_header("Installed", SortField::InstallDate, app.sort_field, dir),
             Cow::Borrowed("Source"),
             Cow::Borrowed("Scope"),
         ]
@@ -293,6 +300,19 @@ fn draw_package_list(f: &mut Frame, app: &mut App, area: Rect) {
         .iter()
         .enumerate()
         .map(|(i, pkg)| {
+            // When grouped, show the publisher only on the first row of each
+            // group (and on the cursor row) so the groups stand out.
+            let publisher = if grouped
+                && i != app.selected
+                && i > 0
+                && app.filtered_packages[i - 1]
+                    .publisher
+                    .eq_ignore_ascii_case(&pkg.publisher)
+            {
+                ""
+            } else {
+                pkg.publisher.as_str()
+            };
             let is_selected = i == app.selected;
             let is_marked = matches!(app.mode, AppMode::Installed | AppMode::Upgrades)
                 && app.selected_packages.contains(&i);
@@ -336,7 +356,7 @@ fn draw_package_list(f: &mut Frame, app: &mut App, area: Rect) {
                     Cell::from(truncate(&pkg.id, 25)),
                     Cell::from(pkg.version.as_str()),
                     Cell::from(Span::styled(&pkg.available_version, available_style)),
-                    Cell::from(truncate(&pkg.publisher, 22)),
+                    Cell::from(truncate(publisher, 22)),
                     Cell::from(if pkg.size.is_empty() {
                         "—"
                     } else {
@@ -355,11 +375,16 @@ fn draw_package_list(f: &mut Frame, app: &mut App, area: Rect) {
                     )),
                     Cell::from(truncate(&pkg.id, 28)),
                     Cell::from(pkg.version.as_str()),
-                    Cell::from(truncate(&pkg.publisher, 26)),
+                    Cell::from(truncate(publisher, 26)),
                     Cell::from(if pkg.size.is_empty() {
                         "—"
                     } else {
                         &pkg.size
+                    }),
+                    Cell::from(if pkg.install_date.is_empty() {
+                        "—"
+                    } else {
+                        &pkg.install_date
                     }),
                     Cell::from(pkg.source.as_str()),
                     Cell::from(pkg.install_scope.label()),
@@ -1104,7 +1129,11 @@ fn draw_help_overlay(f: &mut Frame, app: &mut App, palette: &theme::Theme) {
         ]),
         Line::from(vec![
             Span::styled("  S           ", key),
-            Span::raw("Cycle sort: Name → ID → Version → Publisher → Size → off"),
+            Span::raw("Cycle sort: Name → ID → Version → Publisher → Size → Installed → off"),
+        ]),
+        Line::from(vec![
+            Span::styled("  g           ", key),
+            Span::raw("Group Installed / Upgrades by publisher"),
         ]),
         Line::raw(""),
         Line::from(Span::styled("  Mouse", section)),
@@ -1114,7 +1143,7 @@ fn draw_help_overlay(f: &mut Frame, app: &mut App, palette: &theme::Theme) {
         ]),
         Line::from(vec![
             Span::styled("  Header click", key),
-            Span::raw("Sort by Name / ID / Version (click again to reverse)"),
+            Span::raw("Sort by that column (click again to reverse)"),
         ]),
         Line::from(vec![
             Span::styled("  Scroll      ", key),
@@ -1477,6 +1506,57 @@ mod tests {
         }
     }
 
+    fn buffer_lines(buffer: &Buffer) -> Vec<String> {
+        (0..buffer.area().height)
+            .map(|y| {
+                (0..buffer.area().width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn grouped_installed_view_shows_install_date_and_each_publisher_once() {
+        let buffer = render(Theme::original(), |app| {
+            app.mode = AppMode::Installed;
+            app.group_by_publisher = true;
+            app.packages = [
+                ("Edge", "Microsoft", "2024-01-05"),
+                ("Git", "Git Team", ""),
+                ("Code", "Microsoft", "2025-02-10"),
+            ]
+            .into_iter()
+            .map(|(name, publisher, date)| Package {
+                name: name.to_string(),
+                id: format!("{name}.App"),
+                version: "1.0".to_string(),
+                publisher: publisher.to_string(),
+                size: String::new(),
+                install_date: date.to_string(),
+                available_version: String::new(),
+                source: "winget".to_string(),
+                install_scope: crate::models::InstallScope::Unknown,
+                pin_state: Default::default(),
+            })
+            .collect();
+            app.apply_filter();
+            app.selected = 0; // Git: keep the cursor off the Microsoft rows
+        });
+        let lines = buffer_lines(&buffer);
+        let row = |name: &str| {
+            lines
+                .iter()
+                .find(|line| line.contains(&format!("{name}.App")))
+                .unwrap_or_else(|| panic!("{name} row rendered"))
+        };
+        assert!(lines.iter().any(|line| line.contains("by publisher")));
+        assert!(lines.iter().any(|line| line.contains("Installed")));
+        assert!(row("Edge").contains("Microsoft") && row("Edge").contains("2024-01-05"));
+        assert!(!row("Code").contains("Microsoft") && row("Code").contains("2025-02-10"));
+        assert!(row("Git").contains("Git Team") && row("Git").contains('—'));
+    }
+
     #[test]
     fn selected_upgrade_row_keeps_a_continuous_selection_background() {
         for theme in [Theme::original(), Theme::retro(), Theme::nord()] {
@@ -1488,6 +1568,7 @@ mod tests {
                     version: "1.0".to_string(),
                     publisher: String::new(),
                     size: String::new(),
+                    install_date: String::new(),
                     available_version: "2.0".to_string(),
                     source: "winget".to_string(),
                     install_scope: crate::models::InstallScope::Unknown,
@@ -1510,6 +1591,7 @@ mod tests {
                     version: "1.0".to_string(),
                     publisher: String::new(),
                     size: String::new(),
+                    install_date: String::new(),
                     available_version: "2.0".to_string(),
                     source: "winget".to_string(),
                     install_scope: crate::models::InstallScope::Machine,

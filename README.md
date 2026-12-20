@@ -25,6 +25,7 @@ A terminal user interface for [Windows Package Manager (winget)](https://github.
 - **CSV Export** — Save the current visible package list to a CSV file with `e`
 - **Package Details** — View publisher, description, license, homepage, and release notes
 - **Publisher and Size Columns** — Sort by publisher or estimated size in Installed and Upgrades; show best effort installed-size estimates where Windows provides them
+- **Install Date and Publisher Grouping** — Sort Installed by install date (where Windows records one) and press `g` to group Installed / Upgrades by publisher
 - **Graceful Local Package Info** — Non-winget installs still show a useful explanation when rich manifest metadata is unavailable
 - **Scrollable Details Pane** — Read long descriptions without losing your place in the package list
 - **Configurable Themes and Startup Defaults** — Select an accessible color preset and default view in `config.toml`
@@ -143,7 +144,8 @@ winget-tui
 | `X` | Uninstall all selected packages (Installed view; `x` also works) |
 | `o` | Open package homepage in your browser |
 | `c` | Open release notes / changelog in your browser |
-| `S` | Cycle available sorts (Search: Name → ID → Version; Installed / Upgrades also include Publisher and Size) |
+| `S` | Cycle available sorts (Search: Name → ID → Version; Installed / Upgrades also include Publisher and Size; Installed also includes install date) |
+| `g` | Group the Installed / Upgrades list by publisher (the active sort still applies within each group) |
 | `?` | Toggle help overlay |
 | `q` / `Esc` | Quit / close dialog |
 | `Ctrl+C` | Quit |
@@ -166,8 +168,8 @@ winget-tui
 
 ## Configuration
 
-You can customize the startup view, source filter, sort order, and pinned-package
-filter with an optional config file:
+You can customize the startup view, source filter, sort order, publisher
+grouping, and pinned-package filter with an optional config file:
 
 - Windows: `%APPDATA%\winget-tui\config.toml`
 - Dev/non-Windows fallback: `$HOME/.config/winget-tui/config.toml`
@@ -177,8 +179,9 @@ Example:
 ```toml
 default_view = "upgrades"          # installed | search | upgrades
 default_source = "winget"          # all | winget | msstore
-default_sort = "name"              # name | name_desc | id | id_desc | version | version_desc | publisher | publisher_desc | size | size_desc | none
+default_sort = "name"              # name | name_desc | id | id_desc | version | version_desc | publisher | publisher_desc | size | size_desc | install_date | install_date_desc | none
 default_pin_filter = "hide_pinned" # all | pinned | hide_pinned
+default_group = "publisher"        # none | publisher
 theme = "retro"                    # original | retro | nord | terminal
 ```
 

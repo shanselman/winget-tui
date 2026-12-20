@@ -25,6 +25,78 @@ fn format_size(bytes: u64) -> String {
     }
 }
 
+/// Size and install date read from a Windows uninstall registry entry.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct RegistryMetadata {
+    size_bytes: Option<u64>,
+    /// `YYYY-MM-DD`
+    install_date: Option<String>,
+}
+
+/// Parse `DisplayName<TAB>EstimatedSize<TAB>InstallDate` lines produced by
+/// the uninstall-registry PowerShell query, keyed by lower-cased display name.
+///
+/// When several entries share a display name (for example HKLM and HKCU
+/// copies), the first value found for each field is kept and later entries
+/// only fill in fields that are still missing.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn parse_registry_metadata(output: &str) -> HashMap<String, RegistryMetadata> {
+    let mut metadata: HashMap<String, RegistryMetadata> = HashMap::new();
+    for line in output.lines() {
+        let mut fields = line.split('\t');
+        let name = fields.next().unwrap_or_default().trim();
+        if name.is_empty() {
+            continue;
+        }
+        let size_bytes = fields
+            .next()
+            .and_then(|kb| kb.trim().parse::<u64>().ok())
+            .filter(|kb| *kb > 0)
+            .map(|kb| kb * 1024);
+        let install_date = fields.next().and_then(normalize_install_date);
+        if size_bytes.is_none() && install_date.is_none() {
+            continue;
+        }
+        let entry = metadata.entry(name.to_lowercase()).or_default();
+        if entry.size_bytes.is_none() {
+            entry.size_bytes = size_bytes;
+        }
+        if entry.install_date.is_none() {
+            entry.install_date = install_date;
+        }
+    }
+    metadata
+}
+
+/// Normalize a registry `InstallDate` value to `YYYY-MM-DD`.
+///
+/// Windows Installer writes `YYYYMMDD`; some installers write `YYYY-MM-DD`
+/// or `YYYY/MM/DD` instead. Locale-dependent formats such as `MM/DD/YYYY`
+/// are ambiguous and are ignored rather than guessed.
+fn normalize_install_date(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    let digits: String = raw.chars().filter(char::is_ascii_digit).collect();
+    let well_formed = match raw.len() {
+        8 => digits.len() == 8,
+        10 => {
+            digits.len() == 8
+                && raw.as_bytes()[4] == raw.as_bytes()[7]
+                && matches!(raw.as_bytes()[4], b'-' | b'/')
+        }
+        _ => false,
+    };
+    if !well_formed {
+        return None;
+    }
+    let year: u32 = digits[0..4].parse().ok()?;
+    let month: u32 = digits[4..6].parse().ok()?;
+    let day: u32 = digits[6..8].parse().ok()?;
+    if !(1970..=9999).contains(&year) || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    Some(format!("{year:04}-{month:02}-{day:02}"))
+}
+
 /// Returns `true` for winget footer lines like `"2 upgrades available."` or
 /// `"3 Pakete verfügen über Pins…"`.
 ///
@@ -173,21 +245,20 @@ impl CliBackend {
                 "-NoProfile",
                 "-NonInteractive",
                 "-Command",
-                "$roots=@('HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'); Get-ItemProperty -Path $roots -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -and $_.EstimatedSize -gt 0 } | ForEach-Object { \"{0}`t{1}\" -f $_.DisplayName,$_.EstimatedSize }",
+                "$roots=@('HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'); Get-ItemProperty -Path $roots -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName } | ForEach-Object { \"{0}`t{1}`t{2}\" -f $_.DisplayName,$_.EstimatedSize,$_.InstallDate }",
             ])
             .output()
             .await
         {
-            let sizes: HashMap<String, u64> = String::from_utf8_lossy(&output.stdout)
-                .lines()
-                .filter_map(|line| {
-                    let (name, kb) = line.split_once('\t')?;
-                    Some((name.trim().to_lowercase(), kb.trim().parse::<u64>().ok()? * 1024))
-                })
-                .collect();
+            let metadata = parse_registry_metadata(&String::from_utf8_lossy(&output.stdout));
             for package in packages.iter_mut() {
-                if let Some(bytes) = sizes.get(&package.name.to_lowercase()) {
-                    package.size = format_size(*bytes);
+                if let Some(entry) = metadata.get(&package.name.to_lowercase()) {
+                    if let Some(bytes) = entry.size_bytes {
+                        package.size = format_size(bytes);
+                    }
+                    if let Some(date) = &entry.install_date {
+                        package.install_date.clone_from(date);
+                    }
                 }
             }
         }
@@ -711,6 +782,7 @@ impl CliBackend {
             version: sanitize_text(&pcols.version.map(field).unwrap_or_default()),
             publisher: String::new(),
             size: String::new(),
+            install_date: String::new(),
             source: sanitize_text(&pcols.source.map(field).unwrap_or_default()),
             available_version: sanitize_text(&pcols.available.map(field).unwrap_or_default()),
             install_scope: InstallScope::Unknown,
@@ -1053,6 +1125,80 @@ mod tests {
     // ── find_table_separator ──────────────────────────────────────────────────
 
     #[test]
+    fn normalize_install_date_accepts_registry_formats() {
+        assert_eq!(
+            normalize_install_date("20240315").as_deref(),
+            Some("2024-03-15")
+        );
+        assert_eq!(
+            normalize_install_date(" 2024-03-15 ").as_deref(),
+            Some("2024-03-15")
+        );
+        assert_eq!(
+            normalize_install_date("2024/03/15").as_deref(),
+            Some("2024-03-15")
+        );
+    }
+
+    #[test]
+    fn normalize_install_date_rejects_ambiguous_or_invalid_values() {
+        for raw in [
+            "",
+            "03/15/2024",
+            "15.03.2024",
+            "2024-0315",
+            "2024-03/15",
+            "20241315",
+            "20240300",
+            "19000101",
+            "1710460800",
+            "2024031",
+        ] {
+            assert_eq!(normalize_install_date(raw), None, "{raw:?}");
+        }
+    }
+
+    #[test]
+    fn parse_registry_metadata_reads_size_and_install_date() {
+        let output = "Git\t300000\t20240315\r\n\
+                      Visual Studio Code\t\t20231101\n\
+                      No Data\t\t\n\
+                      Zero Size\t0\tnot-a-date\n\
+                      \t100\t20240101\n";
+        let metadata = parse_registry_metadata(output);
+        assert_eq!(
+            metadata.get("git"),
+            Some(&RegistryMetadata {
+                size_bytes: Some(300_000 * 1024),
+                install_date: Some("2024-03-15".to_string()),
+            })
+        );
+        assert_eq!(
+            metadata.get("visual studio code"),
+            Some(&RegistryMetadata {
+                size_bytes: None,
+                install_date: Some("2023-11-01".to_string()),
+            })
+        );
+        assert!(!metadata.contains_key("no data"));
+        assert!(!metadata.contains_key("zero size"));
+        assert_eq!(metadata.len(), 2);
+    }
+
+    #[test]
+    fn parse_registry_metadata_merges_duplicate_display_names() {
+        let output = "Tool\t\t20240101\nTOOL\t2048\t20250101\n";
+        let metadata = parse_registry_metadata(output);
+        assert_eq!(
+            metadata.get("tool"),
+            Some(&RegistryMetadata {
+                size_bytes: Some(2048 * 1024),
+                install_date: Some("2024-01-01".to_string()),
+            })
+        );
+    }
+
+    #[test]
     fn find_separator_normal() {
         let lines = vec![
             "Name                 Id       Version",
@@ -1245,6 +1391,7 @@ Google Chrome                  Google.Chrome               131.0.6  winget
             version: "1.0".to_string(),
             publisher: String::new(),
             size: String::new(),
+            install_date: String::new(),
             source: "winget".to_string(),
             available_version: String::new(),
             install_scope: InstallScope::Unknown,
@@ -1493,6 +1640,7 @@ Google Chrome                  Google.Chrome               131.0.6  winget
             version: version.to_string(),
             publisher: String::new(),
             size: String::new(),
+            install_date: String::new(),
             available_version: available_version.to_string(),
             source: source.to_string(),
             install_scope: InstallScope::Unknown,
@@ -1563,6 +1711,7 @@ Google Chrome                  Google.Chrome               131.0.6  winget
                 version: "2.41.5".to_string(),
                 publisher: String::new(),
                 size: String::new(),
+                install_date: String::new(),
                 source: "winget".to_string(),
                 available_version: String::new(),
                 install_scope: InstallScope::Unknown,
@@ -1574,6 +1723,7 @@ Google Chrome                  Google.Chrome               131.0.6  winget
                 version: "2.43.1".to_string(),
                 publisher: String::new(),
                 size: String::new(),
+                install_date: String::new(),
                 source: "winget".to_string(),
                 available_version: String::new(),
                 install_scope: InstallScope::Unknown,
@@ -1595,6 +1745,7 @@ Google Chrome                  Google.Chrome               131.0.6  winget
             version: version.to_string(),
             publisher: String::new(),
             size: String::new(),
+            install_date: String::new(),
             source: source.to_string(),
             available_version: String::new(),
             install_scope: InstallScope::Unknown,
@@ -1614,6 +1765,7 @@ Google Chrome                  Google.Chrome               131.0.6  winget
             version: "1.0".to_string(),
             publisher: String::new(),
             size: String::new(),
+            install_date: String::new(),
             source: "winget".to_string(),
             available_version: String::new(),
             install_scope: InstallScope::Unknown,
@@ -1656,6 +1808,7 @@ Google Chrome                  Google.Chrome               131.0.6  winget
                 version: "1.0.0".to_string(),
                 publisher: String::new(),
                 size: String::new(),
+                install_date: String::new(),
                 available_version: String::new(),
                 source: "winget".to_string(),
                 install_scope: InstallScope::Unknown,
@@ -1667,6 +1820,7 @@ Google Chrome                  Google.Chrome               131.0.6  winget
                 version: "1.0.0".to_string(),
                 publisher: String::new(),
                 size: String::new(),
+                install_date: String::new(),
                 available_version: "1.1.0".to_string(),
                 source: "winget".to_string(),
                 install_scope: InstallScope::Unknown,
