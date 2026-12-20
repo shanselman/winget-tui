@@ -245,6 +245,25 @@ fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
     version_key(a).cmp(&version_key(b))
 }
 
+/// Case-insensitive substring search without allocating lowercase copies when
+/// both `haystack` and `needle` are pure ASCII (the common case for package
+/// names/IDs). Falls back to a `to_lowercase()`-based scan otherwise, so
+/// non-ASCII locales are still handled correctly.
+fn contains_ignore_case(haystack: &str, needle: &str) -> bool {
+    if haystack.is_ascii() && needle.is_ascii() {
+        let needle = needle.as_bytes();
+        if needle.is_empty() {
+            return true;
+        }
+        haystack
+            .as_bytes()
+            .windows(needle.len())
+            .any(|w| w.eq_ignore_ascii_case(needle))
+    } else {
+        haystack.to_lowercase().contains(&needle.to_lowercase())
+    }
+}
+
 impl App {
     fn annotate_pins(packages: &mut [Package], pins: Vec<PackagePin>) {
         let pin_map: HashMap<String, _> = pins
@@ -322,9 +341,9 @@ impl App {
             }
         }
         if self.mode != AppMode::Search && !self.local_filter.is_empty() {
-            let query = self.local_filter.to_lowercase();
+            let query = self.local_filter.as_str();
             self.filtered_packages.retain(|pkg| {
-                pkg.name.to_lowercase().contains(&query) || pkg.id.to_lowercase().contains(&query)
+                contains_ignore_case(&pkg.name, query) || contains_ignore_case(&pkg.id, query)
             });
         }
         if self.mode != AppMode::Search {
@@ -1926,6 +1945,21 @@ mod tests {
             .map(|p| p.version.as_str())
             .collect();
         assert_eq!(versions, ["10.0", "2.0", "1.9"]);
+    }
+
+    #[test]
+    fn contains_ignore_case_matches_ascii_without_allocating_lowercase() {
+        assert!(contains_ignore_case("Visual Studio Code", "VIS"));
+        assert!(contains_ignore_case("Microsoft.VisualStudioCode", "studio"));
+        assert!(!contains_ignore_case("Google Chrome", "vlc"));
+        assert!(contains_ignore_case("anything", ""));
+    }
+
+    #[test]
+    fn contains_ignore_case_handles_non_ascii_locales() {
+        assert!(contains_ignore_case("Café Müller", "MÜLLER"));
+        assert!(contains_ignore_case("naïve résumé", "RÉSUMÉ"));
+        assert!(!contains_ignore_case("Café Müller", "espresso"));
     }
 
     #[test]
