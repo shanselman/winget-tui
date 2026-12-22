@@ -594,9 +594,14 @@ fn handle_normal_mode(
             "Opening changelog ",
         ),
 
-        // Sort: cycle through Name, ID, Version, Publisher, Size and None.
+        // Sort: cycle through Name, ID, Version, Publisher, Size, Installed and None.
         KeyCode::Char('S') => {
             app.cycle_sort();
+        }
+
+        // Group: toggle clustering the list by publisher.
+        KeyCode::Char('g') => {
+            app.toggle_group_by_publisher();
         }
 
         _ => {}
@@ -773,6 +778,7 @@ fn click_sort_header(app: &mut App, col: u16) {
             Some(SortField::Version),
             Some(SortField::Publisher),
             Some(SortField::Size),
+            Some(SortField::InstallDate),
             None,
             None,
         ],
@@ -1102,6 +1108,7 @@ mod tests {
             version: version.to_string(),
             publisher: String::new(),
             size: String::new(),
+            install_date: String::new(),
             source: "winget".to_string(),
             available_version: available.to_string(),
             install_scope: Default::default(),
@@ -1121,6 +1128,7 @@ mod tests {
                 version: "1.0.0".to_string(),
                 publisher: String::new(),
                 size: String::new(),
+                install_date: String::new(),
                 source: "winget".to_string(),
                 available_version: String::new(),
                 install_scope: Default::default(),
@@ -1346,6 +1354,7 @@ mod tests {
                 version: "1.0".to_string(),
                 publisher: String::new(),
                 size: String::new(),
+                install_date: String::new(),
                 source: "winget".to_string(),
                 available_version: String::new(),
                 install_scope: Default::default(),
@@ -1357,6 +1366,7 @@ mod tests {
                 version: "1.0".to_string(),
                 publisher: String::new(),
                 size: String::new(),
+                install_date: String::new(),
                 source: "winget".to_string(),
                 available_version: String::new(),
                 install_scope: Default::default(),
@@ -1624,6 +1634,7 @@ mod tests {
                 version: "1.0".to_string(),
                 publisher: String::new(),
                 size: String::new(),
+                install_date: String::new(),
                 source: "winget".to_string(),
                 available_version: String::new(),
                 install_scope: InstallScope::Unknown,
@@ -1635,6 +1646,7 @@ mod tests {
                 version: "1.0".to_string(),
                 publisher: String::new(),
                 size: String::new(),
+                install_date: String::new(),
                 source: "winget".to_string(),
                 available_version: String::new(),
                 install_scope: InstallScope::Unknown,
@@ -1688,6 +1700,7 @@ mod tests {
                 version: "1.0".to_string(),
                 publisher: String::new(),
                 size: String::new(),
+                install_date: String::new(),
                 source: "winget".to_string(),
                 available_version: "1.1".to_string(),
                 install_scope: InstallScope::Machine,
@@ -1699,6 +1712,7 @@ mod tests {
                 version: "1.0".to_string(),
                 publisher: String::new(),
                 size: String::new(),
+                install_date: String::new(),
                 source: "winget".to_string(),
                 available_version: "1.1".to_string(),
                 install_scope: Default::default(),
@@ -1732,6 +1746,7 @@ mod tests {
             version: "1.0".to_string(),
             publisher: String::new(),
             size: String::new(),
+            install_date: String::new(),
             source: "winget".to_string(),
             available_version: "1.1".to_string(),
             install_scope: Default::default(),
@@ -2739,9 +2754,37 @@ mod tests {
     #[test]
     fn click_sort_header_size_column_sets_size_sort() {
         let mut app = make_app_with_list_layout();
-        click_sort_header(&mut app, 68);
+        click_sort_header(&mut app, 62);
         assert_eq!(app.sort_field, SortField::Size);
         assert_eq!(app.sort_dir, SortDir::Asc);
+    }
+
+    #[test]
+    fn click_sort_header_installed_column_sets_install_date_sort() {
+        let mut app = make_app_with_list_layout();
+        click_sort_header(&mut app, 70);
+        assert_eq!(app.sort_field, SortField::InstallDate);
+        assert_eq!(app.sort_dir, SortDir::Asc);
+    }
+
+    #[test]
+    fn g_toggles_group_by_publisher() {
+        let mut app = make_app();
+        app.mode = AppMode::Installed;
+        let _ = handle_normal_mode(&mut app, KeyCode::Char('g'), KeyModifiers::NONE);
+        assert!(app.group_by_publisher);
+        assert_eq!(app.status_message, "Group: publisher");
+        let _ = handle_normal_mode(&mut app, KeyCode::Char('g'), KeyModifiers::NONE);
+        assert!(!app.group_by_publisher);
+        assert_eq!(app.status_message, "Group: none");
+    }
+
+    #[test]
+    fn g_does_not_group_search_results() {
+        let mut app = make_app();
+        app.mode = AppMode::Search;
+        let _ = handle_normal_mode(&mut app, KeyCode::Char('g'), KeyModifiers::NONE);
+        assert!(!app.group_by_publisher);
     }
 
     #[test]

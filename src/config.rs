@@ -8,8 +8,9 @@
 /// ```toml
 /// default_view       = "installed"   # "installed" | "search" | "upgrades"
 /// default_source     = "all"         # "all" | "winget" | "msstore"
-/// default_sort       = "none"        # name | name_desc | id | id_desc | version | version_desc | publisher | publisher_desc | size | size_desc | none
+/// default_sort       = "none"        # name | name_desc | id | id_desc | version | version_desc | publisher | publisher_desc | size | size_desc | install_date | install_date_desc | none
 /// default_pin_filter = "all"         # "all" | "pinned" | "hide_pinned"
+/// default_group      = "none"        # "none" | "publisher"
 /// theme              = "original"    # "original" | "retro" | "nord" | "terminal"
 /// ```
 use crate::app::AppMode;
@@ -24,6 +25,8 @@ pub struct Config {
     pub default_sort_field: SortField,
     pub default_sort_dir: SortDir,
     pub default_pin_filter: PinFilter,
+    /// Group the Installed and Upgrades lists by publisher at startup.
+    pub default_group_by_publisher: bool,
 }
 
 impl Default for Config {
@@ -35,6 +38,7 @@ impl Default for Config {
             default_sort_field: SortField::None,
             default_sort_dir: SortDir::Asc,
             default_pin_filter: PinFilter::All,
+            default_group_by_publisher: false,
         }
     }
 }
@@ -129,6 +133,8 @@ impl Config {
                         "publisher_desc" => (SortField::Publisher, SortDir::Desc),
                         "size" => (SortField::Size, SortDir::Asc),
                         "size_desc" => (SortField::Size, SortDir::Desc),
+                        "install_date" => (SortField::InstallDate, SortDir::Asc),
+                        "install_date_desc" => (SortField::InstallDate, SortDir::Desc),
                         _ => (SortField::None, SortDir::Asc),
                     };
                     cfg.default_sort_field = field;
@@ -140,6 +146,9 @@ impl Config {
                         "hide_pinned" => PinFilter::UnpinnedOnly,
                         _ => PinFilter::All,
                     };
+                }
+                "default_group" => {
+                    cfg.default_group_by_publisher = value == "publisher";
                 }
                 _ => {}
             }
@@ -336,6 +345,24 @@ default_source = \"msstore\"
         assert_eq!(cfg.default_source, SourceFilter::Winget);
         assert_eq!(cfg.default_sort_field, SortField::Version);
         assert_eq!(cfg.default_sort_dir, SortDir::Desc);
+    }
+
+    #[test]
+    fn parse_default_sort_install_date() {
+        let cfg = Config::parse(r#"default_sort = "install_date""#);
+        assert_eq!(cfg.default_sort_field, SortField::InstallDate);
+        assert_eq!(cfg.default_sort_dir, SortDir::Asc);
+        let cfg = Config::parse(r#"default_sort = "install_date_desc""#);
+        assert_eq!(cfg.default_sort_field, SortField::InstallDate);
+        assert_eq!(cfg.default_sort_dir, SortDir::Desc);
+    }
+
+    #[test]
+    fn parse_default_group() {
+        assert!(!Config::default().default_group_by_publisher);
+        assert!(Config::parse(r#"default_group = "publisher""#).default_group_by_publisher);
+        assert!(!Config::parse(r#"default_group = "none""#).default_group_by_publisher);
+        assert!(!Config::parse(r#"default_group = "vendor""#).default_group_by_publisher);
     }
 
     #[test]

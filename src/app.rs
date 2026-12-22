@@ -69,7 +69,7 @@ impl AppMode {
     pub fn package_column_percentages(self) -> &'static [u16] {
         match self {
             Self::Search => &[19, 24, 12, 20, 12, 13],
-            Self::Installed => &[17, 21, 10, 18, 11, 11, 12],
+            Self::Installed => &[16, 20, 10, 16, 9, 12, 8, 9],
             Self::Upgrades => &[16, 18, 10, 9, 14, 10, 13, 10],
         }
     }
@@ -129,6 +129,7 @@ struct CachedView {
     pin_filter: PinFilter,
     sort_field: SortField,
     sort_dir: SortDir,
+    group_by_publisher: bool,
     table_offset: usize,
     detail_scroll: usize,
     focus: FocusZone,
@@ -164,6 +165,9 @@ pub struct App {
     pub sort_field: SortField,
     /// Sort direction for the package list table.
     pub sort_dir: SortDir,
+    /// Cluster the Installed/Upgrades lists by publisher; the active sort
+    /// still orders packages within each publisher.
+    pub group_by_publisher: bool,
     /// Persistent table widget state (preserves viewport offset across frames)
     pub table_state: TableState,
     /// Scroll offset of the detail panel (in rendered lines)
@@ -285,6 +289,7 @@ impl App {
             layout: LayoutRegions::default(),
             sort_field: cfg.default_sort_field,
             sort_dir: cfg.default_sort_dir,
+            group_by_publisher: cfg.default_group_by_publisher,
             table_state: TableState::default(),
             detail_scroll: 0,
             detail_content_lines: 0,
@@ -303,9 +308,7 @@ impl App {
     }
 
     pub fn apply_filter(&mut self) {
-        if self.mode == AppMode::Search
-            && matches!(self.sort_field, SortField::Publisher | SortField::Size)
-        {
+        if !sort_available(self.sort_field, self.mode) {
             self.sort_field = SortField::None;
             self.sort_dir = SortDir::Asc;
         }
@@ -374,6 +377,25 @@ impl App {
                         .sort_by_cached_key(|p| (p.size.is_empty(), Reverse(size_key(&p.size))));
                 }
             }
+            SortField::InstallDate => {
+                // Dates are `YYYY-MM-DD`, so string order is date order.
+                // Packages without a known date stay last in both directions.
+                if self.sort_dir == SortDir::Asc {
+                    self.filtered_packages.sort_by_cached_key(|p| {
+                        (p.install_date.is_empty(), p.install_date.clone())
+                    });
+                } else {
+                    self.filtered_packages.sort_by_cached_key(|p| {
+                        (p.install_date.is_empty(), Reverse(p.install_date.clone()))
+                    });
+                }
+            }
+        }
+        // Grouping is a stable sort on publisher, so the sort above still
+        // orders packages within each publisher. Unknown publishers go last.
+        if self.group_by_publisher && self.mode != AppMode::Search {
+            self.filtered_packages
+                .sort_by_cached_key(|p| (p.publisher.is_empty(), p.publisher.to_lowercase()));
         }
         // Keep selection in bounds
         if self.selected >= self.filtered_packages.len() {
@@ -432,22 +454,14 @@ impl App {
         self.status_message = msg.into();
     }
 
-    /// Advance through sort states: None → Name → ID → Version → Publisher → Size → None.
+    /// Advance through sort states:
+    /// None → Name → ID → Version → Publisher → Size → Installed → None,
+    /// skipping fields the current view has no data for.
     pub fn cycle_sort(&mut self) {
-        use crate::models::{SortDir, SortField};
-        let (next_field, next_dir) = match (self.sort_field, self.sort_dir) {
-            (SortField::None, _) => (SortField::Name, SortDir::Asc),
-            (SortField::Name, SortDir::Asc) => (SortField::Name, SortDir::Desc),
-            (SortField::Name, SortDir::Desc) => (SortField::Id, SortDir::Asc),
-            (SortField::Id, SortDir::Asc) => (SortField::Id, SortDir::Desc),
-            (SortField::Id, SortDir::Desc) => (SortField::Version, SortDir::Asc),
-            (SortField::Version, SortDir::Asc) => (SortField::Version, SortDir::Desc),
-            (SortField::Version, SortDir::Desc) => (SortField::Publisher, SortDir::Asc),
-            (SortField::Publisher, SortDir::Asc) => (SortField::Publisher, SortDir::Desc),
-            (SortField::Publisher, SortDir::Desc) => (SortField::Size, SortDir::Asc),
-            (SortField::Size, SortDir::Asc) => (SortField::Size, SortDir::Desc),
-            (SortField::Size, SortDir::Desc) => (SortField::None, SortDir::Asc),
-        };
+        let (mut next_field, mut next_dir) = next_sort_state(self.sort_field, self.sort_dir);
+        while !sort_available(next_field, self.mode) {
+            (next_field, next_dir) = next_sort_state(next_field, next_dir);
+        }
         self.sort_field = next_field;
         self.sort_dir = next_dir;
         self.apply_filter();
@@ -458,6 +472,56 @@ impl App {
         self.set_status(label);
     }
 
+    /// Toggle clustering the Installed/Upgrades list by publisher.
+    pub fn toggle_group_by_publisher(&mut self) {
+        if self.mode == AppMode::Search {
+            self.set_status("Grouping by publisher is available in Installed and Upgrades");
+            return;
+        }
+        self.group_by_publisher = !self.group_by_publisher;
+        self.apply_filter();
+        self.set_status(if self.group_by_publisher {
+            "Group: publisher"
+        } else {
+            "Group: none"
+        });
+    }
+}
+
+/// Whether `mode` shows the column needed to sort by `field`. Search results
+/// carry no publisher, size or install date, and only Installed shows the
+/// install date.
+pub fn sort_available(field: SortField, mode: AppMode) -> bool {
+    match mode {
+        AppMode::Search => !matches!(
+            field,
+            SortField::Publisher | SortField::Size | SortField::InstallDate
+        ),
+        AppMode::Upgrades => field != SortField::InstallDate,
+        AppMode::Installed => true,
+    }
+}
+
+/// The sort state after `(field, dir)` in the `S` key cycle.
+fn next_sort_state(field: SortField, dir: SortDir) -> (SortField, SortDir) {
+    match (field, dir) {
+        (SortField::None, _) => (SortField::Name, SortDir::Asc),
+        (SortField::Name, SortDir::Asc) => (SortField::Name, SortDir::Desc),
+        (SortField::Name, SortDir::Desc) => (SortField::Id, SortDir::Asc),
+        (SortField::Id, SortDir::Asc) => (SortField::Id, SortDir::Desc),
+        (SortField::Id, SortDir::Desc) => (SortField::Version, SortDir::Asc),
+        (SortField::Version, SortDir::Asc) => (SortField::Version, SortDir::Desc),
+        (SortField::Version, SortDir::Desc) => (SortField::Publisher, SortDir::Asc),
+        (SortField::Publisher, SortDir::Asc) => (SortField::Publisher, SortDir::Desc),
+        (SortField::Publisher, SortDir::Desc) => (SortField::Size, SortDir::Asc),
+        (SortField::Size, SortDir::Asc) => (SortField::Size, SortDir::Desc),
+        (SortField::Size, SortDir::Desc) => (SortField::InstallDate, SortDir::Asc),
+        (SortField::InstallDate, SortDir::Asc) => (SortField::InstallDate, SortDir::Desc),
+        (SortField::InstallDate, SortDir::Desc) => (SortField::None, SortDir::Asc),
+    }
+}
+
+impl App {
     pub fn cycle_pin_filter(&mut self) {
         self.pin_filter = self.pin_filter.cycle();
         self.selected = 0;
@@ -510,6 +574,7 @@ impl App {
                 pin_filter: self.pin_filter,
                 sort_field: self.sort_field,
                 sort_dir: self.sort_dir,
+                group_by_publisher: self.group_by_publisher,
                 table_offset: self.table_state.offset(),
                 detail_scroll: self.detail_scroll,
                 focus: self.focus,
@@ -538,6 +603,7 @@ impl App {
         self.pin_filter = cache.pin_filter;
         self.sort_field = cache.sort_field;
         self.sort_dir = cache.sort_dir;
+        self.group_by_publisher = cache.group_by_publisher;
         *self.table_state.offset_mut() = cache.table_offset;
         self.detail_scroll = cache.detail_scroll;
         self.focus = cache.focus;
@@ -1096,6 +1162,7 @@ mod tests {
             version: "1.0".to_string(),
             publisher: String::new(),
             size: String::new(),
+            install_date: String::new(),
             source: "winget".to_string(),
             available_version: String::new(),
             install_scope: Default::default(),
@@ -1440,6 +1507,7 @@ mod tests {
                 version: "1.0".to_string(),
                 publisher: String::new(),
                 size: String::new(),
+                install_date: String::new(),
                 source: "winget".to_string(),
                 available_version: String::new(),
                 install_scope: Default::default(),
@@ -1621,6 +1689,7 @@ mod tests {
             version: version.to_string(),
             publisher: String::new(),
             size: String::new(),
+            install_date: String::new(),
             source: "winget".to_string(),
             available_version: String::new(),
             install_scope: Default::default(),
@@ -1712,6 +1781,7 @@ mod tests {
             version: "1.0.0".to_string(),
             publisher: String::new(),
             size: String::new(),
+            install_date: String::new(),
             source: String::new(),
             available_version: String::new(),
             install_scope: Default::default(),
@@ -1886,6 +1956,135 @@ mod tests {
             .map(|p| p.size.as_str())
             .collect();
         assert_eq!(sizes, ["1.2 GiB", "950 MiB", ""]);
+    }
+
+    fn dated(name: &str, date: &str) -> Package {
+        let mut pkg = make_package(name, &format!("{name}.App"), "1.0");
+        pkg.install_date = date.to_string();
+        pkg
+    }
+
+    fn listed_names(app: &App) -> Vec<&str> {
+        app.filtered_packages
+            .iter()
+            .map(|p| p.name.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn apply_filter_sort_by_install_date_keeps_unknowns_last() {
+        let spy = SpyBackend::new();
+        let mut app = make_app(spy as Arc<dyn WingetBackend>);
+        app.mode = AppMode::Installed;
+        app.packages = vec![
+            dated("Mid", "2024-03-15"),
+            dated("Unknown", ""),
+            dated("Old", "2019-12-31"),
+            dated("New", "2025-01-02"),
+        ];
+        app.sort_field = SortField::InstallDate;
+        app.sort_dir = SortDir::Asc;
+        app.apply_filter();
+        assert_eq!(listed_names(&app), ["Old", "Mid", "New", "Unknown"]);
+
+        app.sort_dir = SortDir::Desc;
+        app.apply_filter();
+        assert_eq!(listed_names(&app), ["New", "Mid", "Old", "Unknown"]);
+    }
+
+    #[test]
+    fn cycle_sort_reaches_install_date_only_in_installed_view() {
+        let spy = SpyBackend::new();
+        let mut app = make_app(spy as Arc<dyn WingetBackend>);
+        app.mode = AppMode::Installed;
+        app.sort_field = SortField::Size;
+        app.sort_dir = SortDir::Desc;
+        app.cycle_sort();
+        assert_eq!(
+            (app.sort_field, app.sort_dir),
+            (SortField::InstallDate, SortDir::Asc)
+        );
+        assert_eq!(app.status_message, "Sort: Installed ↑");
+        app.cycle_sort();
+        assert_eq!(
+            (app.sort_field, app.sort_dir),
+            (SortField::InstallDate, SortDir::Desc)
+        );
+        app.cycle_sort();
+        assert_eq!(app.sort_field, SortField::None);
+
+        app.mode = AppMode::Upgrades;
+        app.sort_field = SortField::Size;
+        app.sort_dir = SortDir::Desc;
+        app.cycle_sort();
+        assert_eq!(app.sort_field, SortField::None);
+
+        app.mode = AppMode::Search;
+        app.sort_field = SortField::Version;
+        app.sort_dir = SortDir::Desc;
+        app.cycle_sort();
+        assert_eq!(app.sort_field, SortField::None);
+    }
+
+    #[test]
+    fn install_date_sort_is_dropped_outside_installed_view() {
+        let spy = SpyBackend::new();
+        let mut app = make_app(spy as Arc<dyn WingetBackend>);
+        app.mode = AppMode::Upgrades;
+        app.sort_field = SortField::InstallDate;
+        app.sort_dir = SortDir::Desc;
+        app.apply_filter();
+        assert_eq!(
+            (app.sort_field, app.sort_dir),
+            (SortField::None, SortDir::Asc)
+        );
+    }
+
+    fn published(name: &str, publisher: &str) -> Package {
+        let mut pkg = make_package(name, &format!("{name}.App"), "1.0");
+        pkg.publisher = publisher.to_string();
+        pkg
+    }
+
+    #[test]
+    fn group_by_publisher_clusters_and_keeps_sort_within_groups() {
+        let spy = SpyBackend::new();
+        let mut app = make_app(spy as Arc<dyn WingetBackend>);
+        app.mode = AppMode::Installed;
+        app.packages = vec![
+            published("Zed", "Microsoft"),
+            published("Nameless", ""),
+            published("Git", "The Git Development Community"),
+            published("Code", "microsoft"),
+            published("Edge", "Microsoft"),
+        ];
+        app.sort_field = SortField::Name;
+        app.sort_dir = SortDir::Asc;
+        app.group_by_publisher = true;
+        app.apply_filter();
+        assert_eq!(
+            listed_names(&app),
+            ["Code", "Edge", "Zed", "Git", "Nameless"],
+            "publishers group case-insensitively, unknown publisher last"
+        );
+
+        app.sort_dir = SortDir::Desc;
+        app.apply_filter();
+        assert_eq!(
+            listed_names(&app),
+            ["Zed", "Edge", "Code", "Git", "Nameless"]
+        );
+    }
+
+    #[test]
+    fn group_by_publisher_is_ignored_in_search_view() {
+        let spy = SpyBackend::new();
+        let mut app = make_app(spy as Arc<dyn WingetBackend>);
+        app.mode = AppMode::Search;
+        app.packages = vec![published("B", "Zeta"), published("A", "Alpha")];
+        app.group_by_publisher = true;
+        app.apply_filter();
+        assert_eq!(listed_names(&app), ["B", "A"]);
     }
 
     #[test]
@@ -2490,6 +2689,7 @@ mod tests {
             version: "1.0".to_string(),
             publisher: String::new(),
             size: String::new(),
+            install_date: String::new(),
             source: "winget".to_string(),
             available_version: String::new(),
             install_scope: Default::default(),
@@ -2601,6 +2801,7 @@ mod tests {
             version: "0.96.0".to_string(),
             publisher: String::new(),
             size: String::new(),
+            install_date: String::new(),
             source: "winget".to_string(),
             available_version: "0.98.1".to_string(),
             install_scope: Default::default(),
@@ -2698,6 +2899,11 @@ mod tests {
         app.cycle_sort();
         assert_eq!(app.sort_dir, crate::models::SortDir::Desc);
         app.cycle_sort();
+        assert_eq!(app.sort_field, crate::models::SortField::InstallDate);
+        assert_eq!(app.sort_dir, crate::models::SortDir::Asc);
+        app.cycle_sort();
+        assert_eq!(app.sort_dir, crate::models::SortDir::Desc);
+        app.cycle_sort();
         assert_eq!(app.sort_field, crate::models::SortField::None);
     }
 
@@ -2773,6 +2979,7 @@ mod tests {
             version: "2.43.0".to_string(),
             publisher: String::new(),
             size: String::new(),
+            install_date: String::new(),
             source: String::new(),
             available_version: String::new(),
             install_scope: Default::default(),
@@ -2812,6 +3019,7 @@ mod tests {
             version: "1.0.0.0".to_string(),
             publisher: String::new(),
             size: String::new(),
+            install_date: String::new(),
             source: String::new(),
             available_version: String::new(),
             install_scope: Default::default(),
@@ -2848,6 +3056,7 @@ mod tests {
             version: "2024.01.01".to_string(),
             publisher: String::new(),
             size: String::new(),
+            install_date: String::new(),
             source: "winget".to_string(),
             available_version: String::new(),
             install_scope: Default::default(),
@@ -2892,6 +3101,7 @@ mod tests {
             version: "3.0".to_string(),
             publisher: String::new(),
             size: String::new(),
+            install_date: String::new(),
             source: String::new(),
             available_version: String::new(),
             install_scope: Default::default(),
@@ -2923,6 +3133,7 @@ mod tests {
             version: "1.0".to_string(),
             publisher: String::new(),
             size: String::new(),
+            install_date: String::new(),
             source: String::new(),
             available_version: String::new(),
             install_scope: Default::default(),
