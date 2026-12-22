@@ -240,6 +240,25 @@ fn size_key(size: &str) -> u64 {
     (amount * multiplier) as u64
 }
 
+/// Identity of a listed package, used to keep the cursor and batch marks on
+/// the same packages when the list is re-filtered or re-sorted.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct PackageKey {
+    id: String,
+    version: String,
+    scope: &'static str,
+}
+
+impl PackageKey {
+    fn of(pkg: &Package) -> Self {
+        Self {
+            id: pkg.id.clone(),
+            version: pkg.version.clone(),
+            scope: pkg.install_scope.label(),
+        }
+    }
+}
+
 #[cfg(test)]
 fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
     version_key(a).cmp(&version_key(b))
@@ -310,6 +329,17 @@ impl App {
             self.sort_dir = SortDir::Asc;
         }
 
+        // Remember which packages the cursor and the batch marks point at, so
+        // they can follow those packages to their new rows after re-filtering
+        // or re-sorting instead of staying on stale row numbers.
+        let cursor_key = self.selected_package().map(PackageKey::of);
+        let marked_keys: HashSet<PackageKey> = self
+            .selected_packages
+            .iter()
+            .filter_map(|&idx| self.filtered_packages.get(idx))
+            .map(PackageKey::of)
+            .collect();
+
         // When a source filter is active, winget already filters server-side
         // (and omits the Source column), so accept all returned packages.
         // Backfill the source field when winget omitted it (single-source query).
@@ -375,12 +405,30 @@ impl App {
                 }
             }
         }
-        // Keep selection in bounds
-        if self.selected >= self.filtered_packages.len() {
+        // Keep the cursor on the same package when it is still listed;
+        // otherwise keep the row number, clamped to the new list.
+        if let Some(idx) = cursor_key.and_then(|key| {
+            self.filtered_packages
+                .iter()
+                .position(|pkg| PackageKey::of(pkg) == key)
+        }) {
+            self.selected = idx;
+        } else if self.selected >= self.filtered_packages.len() {
             self.selected = self.filtered_packages.len().saturating_sub(1);
         }
-        // Clear multi-select since indices are now stale
-        self.selected_packages.clear();
+        // Re-map batch marks to the new row numbers. Marked packages that are
+        // no longer listed (e.g. hidden by a filter) are dropped, so a batch
+        // operation never acts on packages the user cannot see.
+        self.selected_packages = if marked_keys.is_empty() {
+            HashSet::new()
+        } else {
+            self.filtered_packages
+                .iter()
+                .enumerate()
+                .filter(|(_, pkg)| marked_keys.contains(&PackageKey::of(pkg)))
+                .map(|(idx, _)| idx)
+                .collect()
+        };
         // Sync the table viewport so the selected row is always visible.
         // This matters when the list shrinks (e.g. filter change, source switch)
         // and the old viewport offset would be past the end of the new list.
@@ -460,7 +508,6 @@ impl App {
 
     pub fn cycle_pin_filter(&mut self) {
         self.pin_filter = self.pin_filter.cycle();
-        self.selected = 0;
         self.apply_filter();
         self.ensure_selection_visible();
         self.set_status(self.pin_filter.to_string());
@@ -1687,18 +1734,113 @@ mod tests {
         );
     }
 
+    /// Packages named so that Name order is the reverse of winget's order.
+    fn make_reverse_named_packages(n: usize) -> Vec<Package> {
+        let mut packages = make_packages(n);
+        for (i, pkg) in packages.iter_mut().enumerate() {
+            pkg.name = format!("Package {}", n - i);
+        }
+        packages
+    }
+
+    fn marked_ids(app: &App) -> Vec<String> {
+        let mut ids: Vec<String> = app
+            .selected_packages
+            .iter()
+            .map(|&idx| app.filtered_packages[idx].id.clone())
+            .collect();
+        ids.sort();
+        ids
+    }
+
     #[test]
-    fn apply_filter_clears_multi_select() {
+    fn apply_filter_keeps_multi_select_on_same_packages() {
         let spy = SpyBackend::new();
         let mut app = make_app(spy as Arc<dyn WingetBackend>);
+        app.mode = AppMode::Installed;
         app.packages = make_packages(3);
         app.filtered_packages = app.packages.clone();
         app.selected_packages = [0, 1, 2].iter().cloned().collect();
         app.apply_filter();
-        assert!(
-            app.selected_packages.is_empty(),
-            "selected_packages should be cleared by apply_filter"
-        );
+        assert_eq!(marked_ids(&app), ["Pkg.0", "Pkg.1", "Pkg.2"]);
+    }
+
+    #[test]
+    fn changing_sort_keeps_cursor_on_same_package() {
+        let spy = SpyBackend::new();
+        let mut app = make_app(spy as Arc<dyn WingetBackend>);
+        app.mode = AppMode::Installed;
+        app.packages = make_reverse_named_packages(5);
+        app.apply_filter();
+        app.selected = 1;
+        assert_eq!(app.selected_package().unwrap().id, "Pkg.1");
+
+        app.cycle_sort(); // Name ascending reverses the list
+
+        assert_eq!(app.sort_field, SortField::Name);
+        assert_eq!(app.selected_package().unwrap().id, "Pkg.1");
+        assert_eq!(app.selected, 3);
+    }
+
+    #[test]
+    fn changing_sort_keeps_multi_select_on_same_packages() {
+        let spy = SpyBackend::new();
+        let mut app = make_app(spy as Arc<dyn WingetBackend>);
+        app.mode = AppMode::Installed;
+        app.packages = make_reverse_named_packages(5);
+        app.apply_filter();
+        app.selected_packages = [0, 3].into_iter().collect();
+
+        app.cycle_sort();
+
+        assert_eq!(marked_ids(&app), ["Pkg.0", "Pkg.3"]);
+        assert_eq!(app.selected_packages, [4, 1].into_iter().collect());
+    }
+
+    #[test]
+    fn local_filter_drops_marks_on_hidden_packages() {
+        let spy = SpyBackend::new();
+        let mut app = make_app(spy as Arc<dyn WingetBackend>);
+        app.mode = AppMode::Installed;
+        app.packages = make_packages(12);
+        app.apply_filter();
+        app.selected_packages = [1, 2].into_iter().collect();
+
+        app.local_filter = "Package 1".to_string(); // matches 1, 10, 11
+        app.apply_filter();
+
+        assert_eq!(marked_ids(&app), ["Pkg.1"]);
+    }
+
+    #[test]
+    fn apply_filter_clamps_cursor_when_selected_package_is_hidden() {
+        let spy = SpyBackend::new();
+        let mut app = make_app(spy as Arc<dyn WingetBackend>);
+        app.mode = AppMode::Installed;
+        app.packages = make_packages(12);
+        app.apply_filter();
+        app.selected = 5;
+
+        app.local_filter = "Package 1".to_string(); // matches 1, 10, 11
+        app.apply_filter();
+
+        assert_eq!(app.selected, 2);
+    }
+
+    #[test]
+    fn cycling_pin_filter_keeps_cursor_on_visible_package() {
+        let spy = SpyBackend::new();
+        let mut app = make_app(spy as Arc<dyn WingetBackend>);
+        app.mode = AppMode::Installed;
+        app.packages = make_packages(4);
+        app.packages[0].pin_state = PinState::Pinned;
+        app.packages[2].pin_state = PinState::Pinned;
+        app.apply_filter();
+        app.selected = 2;
+
+        app.cycle_pin_filter(); // Pinned only: Pkg.0, Pkg.2
+
+        assert_eq!(app.selected_package().unwrap().id, "Pkg.2");
     }
 
     #[test]
