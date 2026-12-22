@@ -1598,6 +1598,123 @@ mod tests {
         assert_eq!(app.selected_package().unwrap().id, "Pkg.1");
     }
 
+    // ── view cache ───────────────────────────────────────────────────────────
+
+    #[test]
+    fn cache_and_restore_round_trips_loaded_view_state() {
+        let spy = SpyBackend::new();
+        let mut app = make_app(spy as Arc<dyn WingetBackend>);
+        app.mode = AppMode::Installed;
+        app.packages = make_packages(3);
+        app.filtered_packages = app.packages.clone();
+        app.has_loaded_view = true;
+        app.selected = 2;
+        app.selected_packages.insert(1);
+        app.local_filter = "chrome".into();
+        app.sort_field = SortField::Name;
+        app.sort_dir = SortDir::Desc;
+        app.focus = FocusZone::DetailPanel;
+
+        app.cache_current_view();
+
+        // Mutate live state after caching to prove restore pulls from the cache,
+        // not from whatever is currently on `app`.
+        app.packages.clear();
+        app.filtered_packages.clear();
+        app.has_loaded_view = false;
+        app.selected = 0;
+        app.selected_packages.clear();
+        app.local_filter.clear();
+        app.sort_field = SortField::None;
+        app.sort_dir = SortDir::Asc;
+        app.focus = FocusZone::PackageList;
+
+        let has_data = app.restore_cached_view(AppMode::Installed);
+
+        assert_eq!(has_data, Some(true));
+        assert_eq!(app.packages.len(), 3);
+        assert_eq!(app.filtered_packages.len(), 3);
+        assert!(app.has_loaded_view);
+        assert_eq!(app.selected, 2);
+        assert!(app.selected_packages.contains(&1));
+        assert_eq!(app.local_filter, "chrome");
+        assert_eq!(app.sort_field, SortField::Name);
+        assert_eq!(app.sort_dir, SortDir::Desc);
+        assert_eq!(app.focus, FocusZone::DetailPanel);
+    }
+
+    #[test]
+    fn restore_cached_view_returns_none_when_mode_never_cached() {
+        let spy = SpyBackend::new();
+        let mut app = make_app(spy as Arc<dyn WingetBackend>);
+        assert_eq!(app.restore_cached_view(AppMode::Upgrades), None);
+    }
+
+    #[test]
+    fn restore_cached_view_clamps_selection_to_shrunk_filtered_list() {
+        let spy = SpyBackend::new();
+        let mut app = make_app(spy as Arc<dyn WingetBackend>);
+        app.mode = AppMode::Installed;
+        app.packages = make_packages(5);
+        app.filtered_packages = app.packages.clone();
+        app.has_loaded_view = true;
+        app.selected = 4;
+        app.cache_current_view();
+
+        // Simulate the cached list shrinking by re-caching with fewer rows but
+        // leaving `selected` at its old (now out-of-range) value.
+        app.filtered_packages = make_packages(2);
+        app.view_cache
+            .get_mut(&AppMode::Installed)
+            .unwrap()
+            .filtered_packages = Some(app.filtered_packages.clone());
+        app.view_cache
+            .get_mut(&AppMode::Installed)
+            .unwrap()
+            .selected = 4;
+
+        app.restore_cached_view(AppMode::Installed);
+        assert_eq!(app.selected, 1);
+    }
+
+    #[test]
+    fn invalidate_cached_views_clears_data_but_keeps_filters() {
+        let spy = SpyBackend::new();
+        let mut app = make_app(spy as Arc<dyn WingetBackend>);
+        app.mode = AppMode::Installed;
+        app.packages = make_packages(3);
+        app.filtered_packages = app.packages.clone();
+        app.has_loaded_view = true;
+        app.selected_packages.insert(0);
+        app.local_filter = "chrome".into();
+        app.cache_current_view();
+
+        app.invalidate_cached_views();
+
+        assert!(!app.has_loaded_view);
+        let cached = app.view_cache.get(&AppMode::Installed).unwrap();
+        assert!(cached.packages.is_none());
+        assert!(cached.filtered_packages.is_none());
+        assert!(cached.selected_packages.is_empty());
+        // Non-data UI state (filters) must survive invalidation.
+        assert_eq!(cached.local_filter, "chrome");
+    }
+
+    #[test]
+    fn discard_cached_view_removes_entry_entirely() {
+        let spy = SpyBackend::new();
+        let mut app = make_app(spy as Arc<dyn WingetBackend>);
+        app.mode = AppMode::Installed;
+        app.has_loaded_view = true;
+        app.cache_current_view();
+        assert!(app.view_cache.contains_key(&AppMode::Installed));
+
+        app.discard_cached_view(AppMode::Installed);
+
+        assert!(!app.view_cache.contains_key(&AppMode::Installed));
+        assert_eq!(app.restore_cached_view(AppMode::Installed), None);
+    }
+
     // ── spinner ───────────────────────────────────────────────────────────────
 
     #[test]
