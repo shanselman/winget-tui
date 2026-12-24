@@ -245,6 +245,30 @@ fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
     version_key(a).cmp(&version_key(b))
 }
 
+/// Case-insensitive substring search used by the local-filter input, which runs
+/// on every keystroke against every visible package. When both `haystack` and
+/// `needle` are pure ASCII (true for the overwhelming majority of package
+/// names/IDs returned by winget), this scans byte windows with
+/// `eq_ignore_ascii_case` and allocates nothing. Falls back to a
+/// `to_lowercase()`-based comparison for non-ASCII input so existing
+/// non-English locale behavior is unchanged.
+fn contains_ignore_case(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    if haystack.is_ascii() && needle.is_ascii() {
+        let haystack = haystack.as_bytes();
+        let needle = needle.as_bytes();
+        if needle.len() > haystack.len() {
+            return false;
+        }
+        return haystack
+            .windows(needle.len())
+            .any(|w| w.eq_ignore_ascii_case(needle));
+    }
+    haystack.to_lowercase().contains(&needle.to_lowercase())
+}
+
 impl App {
     fn annotate_pins(packages: &mut [Package], pins: Vec<PackagePin>) {
         let pin_map: HashMap<String, _> = pins
@@ -322,9 +346,9 @@ impl App {
             }
         }
         if self.mode != AppMode::Search && !self.local_filter.is_empty() {
-            let query = self.local_filter.to_lowercase();
+            let query = &self.local_filter;
             self.filtered_packages.retain(|pkg| {
-                pkg.name.to_lowercase().contains(&query) || pkg.id.to_lowercase().contains(&query)
+                contains_ignore_case(&pkg.name, query) || contains_ignore_case(&pkg.id, query)
             });
         }
         if self.mode != AppMode::Search {
@@ -2204,6 +2228,26 @@ mod tests {
     #[test]
     fn size_key_non_numeric_amount_returns_zero() {
         assert_eq!(size_key("abc MiB"), 0);
+    }
+
+    // ── contains_ignore_case ─────────────────────────────────────────────────
+
+    #[test]
+    fn contains_ignore_case_matches_ascii_without_allocating_lowercase() {
+        assert!(contains_ignore_case("Google Chrome", "chrome"));
+        assert!(contains_ignore_case("Google Chrome", "GOOGLE"));
+        assert!(!contains_ignore_case("Google Chrome", "firefox"));
+        // Empty needle always matches.
+        assert!(contains_ignore_case("anything", ""));
+        // Needle longer than haystack never matches.
+        assert!(!contains_ignore_case("hi", "hello"));
+    }
+
+    #[test]
+    fn contains_ignore_case_handles_non_ascii_locales() {
+        assert!(contains_ignore_case("Café Müller", "MÜLLER"));
+        assert!(contains_ignore_case("Café Müller", "café"));
+        assert!(!contains_ignore_case("Café Müller", "schmidt"));
     }
 
     // ── compare_versions ─────────────────────────────────────────────────────
