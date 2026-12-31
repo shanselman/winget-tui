@@ -91,7 +91,17 @@ fn normalize_install_date(raw: &str) -> Option<String> {
     let year: u32 = digits[0..4].parse().ok()?;
     let month: u32 = digits[4..6].parse().ok()?;
     let day: u32 = digits[6..8].parse().ok()?;
-    if !(1970..=9999).contains(&year) || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    let days_in_month = match month {
+        2 if leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    if !(1970..=9999).contains(&year)
+        || !(1..=12).contains(&month)
+        || !(1..=days_in_month).contains(&day)
+    {
         return None;
     }
     Some(format!("{year:04}-{month:02}-{day:02}"))
@@ -1138,6 +1148,10 @@ mod tests {
             normalize_install_date("2024/03/15").as_deref(),
             Some("2024-03-15")
         );
+        assert_eq!(
+            normalize_install_date("20000229").as_deref(),
+            Some("2000-02-29")
+        );
     }
 
     #[test]
@@ -1149,6 +1163,9 @@ mod tests {
             "2024-0315",
             "2024-03/15",
             "20241315",
+            "20230229",
+            "21000229",
+            "20240431",
             "20240300",
             "19000101",
             "1710460800",

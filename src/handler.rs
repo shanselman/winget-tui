@@ -2665,6 +2665,39 @@ mod tests {
     }
 
     #[test]
+    fn batch_uninstall_targets_follow_marks_through_group_sort_and_header_click() {
+        let mut app = make_app_with_list_layout();
+        app.mode = AppMode::Installed;
+        for (pkg, publisher) in app.packages.iter_mut().zip(["Zeta", "Alpha", "Mid"]) {
+            pkg.publisher = publisher.to_string();
+        }
+        app.apply_filter();
+        app.selected_packages = [0, 1].into_iter().collect(); // Zeta and Alpha
+        app.selected = 0; // Zeta
+
+        let check = |app: &mut App, step: &str| {
+            assert_eq!(app.selected_package().unwrap().id, "pkg0", "{step}");
+            let _ = handle_normal_mode(app, KeyCode::Char('x'), KeyModifiers::NONE);
+            let Some(Operation::BatchUninstall { packages }) =
+                app.confirm.take().map(|c| c.operation)
+            else {
+                panic!("{step}: expected a batch uninstall confirmation");
+            };
+            let mut ids: Vec<_> = packages.into_iter().map(|p| p.id).collect();
+            ids.sort();
+            assert_eq!(ids, ["pkg0", "pkg1"], "{step}");
+            app.mode = AppMode::Installed;
+        };
+
+        let _ = handle_normal_mode(&mut app, KeyCode::Char('g'), KeyModifiers::NONE);
+        check(&mut app, "g");
+        let _ = handle_normal_mode(&mut app, KeyCode::Char('S'), KeyModifiers::NONE);
+        check(&mut app, "S");
+        click_sort_header(&mut app, 30); // ID column
+        check(&mut app, "header click");
+    }
+
+    #[test]
     fn click_sort_header_name_column_sets_name_sort() {
         let mut app = make_app_with_list_layout();
         // Content width = 100 - 3 = 97; Name occupies 0..24 (25%)

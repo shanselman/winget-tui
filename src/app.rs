@@ -425,9 +425,16 @@ impl App {
         }
         // Grouping is a stable sort on publisher, so the sort above still
         // orders packages within each publisher. Unknown publishers go last.
+        // A descending Publisher sort also orders the groups Z to A.
         if self.group_by_publisher && self.mode != AppMode::Search {
-            self.filtered_packages
-                .sort_by_cached_key(|p| (p.publisher.is_empty(), p.publisher.to_lowercase()));
+            if self.sort_field == SortField::Publisher && self.sort_dir == SortDir::Desc {
+                self.filtered_packages.sort_by_cached_key(|p| {
+                    (p.publisher.is_empty(), Reverse(p.publisher.to_lowercase()))
+                });
+            } else {
+                self.filtered_packages
+                    .sort_by_cached_key(|p| (p.publisher.is_empty(), p.publisher.to_lowercase()));
+            }
         }
         // Keep the cursor on the same package when it is still listed;
         // otherwise keep the row number, clamped to the new list.
@@ -2240,6 +2247,23 @@ mod tests {
             listed_names(&app),
             ["Zed", "Edge", "Code", "Git", "Nameless"]
         );
+    }
+
+    #[test]
+    fn group_by_publisher_follows_descending_publisher_sort() {
+        let spy = SpyBackend::new();
+        let mut app = make_app(spy as Arc<dyn WingetBackend>);
+        app.mode = AppMode::Installed;
+        app.packages = vec![
+            published("A", "Alpha"),
+            published("Nameless", ""),
+            published("Z", "Zeta"),
+        ];
+        app.sort_field = SortField::Publisher;
+        app.sort_dir = SortDir::Desc;
+        app.group_by_publisher = true;
+        app.apply_filter();
+        assert_eq!(listed_names(&app), ["Z", "A", "Nameless"]);
     }
 
     #[test]
