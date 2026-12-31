@@ -251,6 +251,7 @@ struct PackageKey {
     id: String,
     version: String,
     scope: &'static str,
+    source: String,
 }
 
 impl PackageKey {
@@ -259,6 +260,7 @@ impl PackageKey {
             id: pkg.id.clone(),
             version: pkg.version.clone(),
             scope: pkg.install_scope.label(),
+            source: pkg.source.clone(),
         }
     }
 }
@@ -1864,6 +1866,28 @@ mod tests {
 
         assert_eq!(marked_ids(&app), ["Pkg.0", "Pkg.3"]);
         assert_eq!(app.selected_packages, [4, 1].into_iter().collect());
+    }
+
+    #[test]
+    fn changing_sort_keeps_mark_on_one_source_of_same_package() {
+        let spy = SpyBackend::new();
+        let mut app = make_app(spy as Arc<dyn WingetBackend>);
+        app.mode = AppMode::Installed;
+        app.packages = make_packages(1);
+        let mut other = app.packages[0].clone();
+        other.source = "msstore".to_string();
+        app.packages.push(other);
+        app.apply_filter();
+        app.selected_packages = [1].into_iter().collect();
+
+        app.cycle_sort();
+
+        let marked: Vec<&str> = app
+            .selected_packages
+            .iter()
+            .map(|&idx| app.filtered_packages[idx].source.as_str())
+            .collect();
+        assert_eq!(marked, ["msstore"]);
     }
 
     #[test]
