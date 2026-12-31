@@ -13,6 +13,8 @@ pub enum SortField {
     Version,
     Publisher,
     Size,
+    /// Installation date from the Windows uninstall registry entries.
+    InstallDate,
 }
 
 impl SortField {
@@ -28,6 +30,7 @@ impl fmt::Display for SortField {
             Self::Version => write!(f, "Version"),
             Self::Publisher => write!(f, "Publisher"),
             Self::Size => write!(f, "Size"),
+            Self::InstallDate => write!(f, "Installed"),
         }
     }
 }
@@ -166,6 +169,10 @@ pub struct Package {
     pub publisher: String,
     #[serde(default)]
     pub size: String,
+    /// Installation date as `YYYY-MM-DD`, or empty when Windows did not
+    /// record one.
+    #[serde(default)]
+    pub install_date: String,
     #[serde(alias = "Source", default)]
     pub source: String,
     /// Only present in upgrade listings
@@ -376,6 +383,7 @@ mod tests {
             version: "1.0".to_string(),
             publisher: String::new(),
             size: String::new(),
+            install_date: String::new(),
             source: "winget".to_string(),
             available_version: String::new(),
             install_scope: InstallScope::Unknown,
@@ -735,6 +743,7 @@ mod tests {
         assert_eq!(SortField::Version.to_string(), "Version");
         assert_eq!(SortField::Publisher.to_string(), "Publisher");
         assert_eq!(SortField::Size.to_string(), "Size");
+        assert_eq!(SortField::InstallDate.to_string(), "Installed");
     }
 
     #[test]

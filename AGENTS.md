@@ -57,8 +57,9 @@ Supported keys:
 ```toml
 default_view = "installed"    # installed | search | upgrades
 default_source = "all"        # all | winget | msstore
-default_sort = "none"         # name | name_desc | id | id_desc | version | version_desc | publisher | publisher_desc | size | size_desc | none
+default_sort = "none"         # name | name_desc | id | id_desc | version | version_desc | publisher | publisher_desc | size | size_desc | install_date | install_date_desc | none
 default_pin_filter = "all"    # all | pinned | hide_pinned
+default_group = "none"        # none | publisher
 theme = "original"            # original | retro | nord | terminal
 ```
 
@@ -85,6 +86,7 @@ theme = "original"            # original | retro | nord | terminal
 - `o`: open homepage
 - `c`: open changelog / release notes
 - `S`: cycle sorting
+- `g`: group Installed / Upgrades by publisher
 - `?`: help
 - `q` / `Esc`: quit or close dialog
 - `Ctrl+C`: quit
