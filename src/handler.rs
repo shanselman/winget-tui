@@ -2817,6 +2817,112 @@ mod tests {
         }
     }
 
+    // ── selection follows the package across sorting and filtering ──────────
+
+    /// Installed view of `count` (< 10) packages whose Name order is the
+    /// reverse of winget's order, with the detail pane loaded for `selected`.
+    fn make_installed_app_with_detail(count: usize, selected: usize) -> App {
+        let mut app = make_app_with_pkgs(count);
+        app.mode = AppMode::Installed;
+        for (i, pkg) in app.packages.iter_mut().enumerate() {
+            pkg.name = format!("Package {}", count - i);
+        }
+        app.apply_filter();
+        app.selected = selected;
+        load_detail_for_selected(&mut app);
+        app
+    }
+
+    fn assert_cursor_and_detail_on(app: &App, id: &str) {
+        assert_eq!(app.selected_package().map(|p| p.id.as_str()), Some(id));
+        assert_eq!(app.detail.as_ref().map(|d| d.id.as_str()), Some(id));
+    }
+
+    fn marked_ids(app: &App) -> Vec<&str> {
+        let mut ids: Vec<&str> = app
+            .selected_packages
+            .iter()
+            .map(|&idx| app.filtered_packages[idx].id.as_str())
+            .collect();
+        ids.sort();
+        ids
+    }
+
+    #[tokio::test]
+    async fn sort_key_keeps_cursor_detail_and_marks_on_same_packages() {
+        let mut app = make_installed_app_with_detail(5, 0);
+        let _ = handle_normal_mode(&mut app, KeyCode::Char(' '), KeyModifiers::NONE);
+        let _ = handle_normal_mode(&mut app, KeyCode::Char(' '), KeyModifiers::NONE);
+        let _ = handle_normal_mode(&mut app, KeyCode::Down, KeyModifiers::NONE);
+        assert_cursor_and_detail_on(&app, "pkg3");
+
+        let _ = handle_normal_mode(&mut app, KeyCode::Char('S'), KeyModifiers::NONE);
+
+        assert_eq!(app.sort_field, SortField::Name);
+        assert_eq!(app.selected, 1);
+        assert_cursor_and_detail_on(&app, "pkg3");
+        assert_eq!(marked_ids(&app), ["pkg0", "pkg1"]);
+    }
+
+    #[tokio::test]
+    async fn clicking_sort_header_keeps_detail_on_selected_package() {
+        let mut app = make_installed_app_with_detail(5, 1);
+        app.layout.package_list = rect(0, 0, 100, 10);
+        app.layout.list_content_y = 3;
+
+        let _ = handle_mouse(
+            &mut app,
+            MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: 5, // Name header
+                row: 2,
+                modifiers: KeyModifiers::NONE,
+            },
+        );
+
+        assert_eq!(app.sort_field, SortField::Name);
+        assert_eq!(app.selected, 3);
+        assert_cursor_and_detail_on(&app, "pkg1");
+    }
+
+    #[tokio::test]
+    async fn local_filter_keeps_cursor_detail_and_marks_on_same_packages() {
+        let mut app = make_app_with_pkgs(12);
+        app.mode = AppMode::Installed;
+        app.selected = 10;
+        app.selected_packages = [2, 10].into_iter().collect();
+        load_detail_for_selected(&mut app);
+        app.input_mode = InputMode::LocalFilter;
+
+        let _ = handle_local_filter_input(&mut app, KeyCode::Char('1')); // pkg1, pkg10, pkg11
+
+        assert_eq!(app.selected, 1);
+        assert_cursor_and_detail_on(&app, "pkg10");
+        assert_eq!(marked_ids(&app), ["pkg10"]);
+
+        let _ = handle_local_filter_input(&mut app, KeyCode::Esc);
+
+        assert_eq!(app.selected, 10);
+        assert_cursor_and_detail_on(&app, "pkg10");
+        assert_eq!(marked_ids(&app), ["pkg10"]);
+    }
+
+    #[tokio::test]
+    async fn pin_filter_keeps_detail_on_selected_package() {
+        let mut app = make_app_with_pkgs(4);
+        app.mode = AppMode::Installed;
+        app.packages[0].pin_state = PinState::Pinned;
+        app.packages[2].pin_state = PinState::Pinned;
+        app.apply_filter();
+        app.selected = 2;
+        load_detail_for_selected(&mut app);
+
+        let _ = handle_normal_mode(&mut app, KeyCode::Char('P'), KeyModifiers::NONE); // Pinned only
+
+        assert_eq!(app.selected, 1);
+        assert_cursor_and_detail_on(&app, "pkg2");
+    }
+
     // ── list_page_size ───────────────────────────────────────────────────────
 
     #[test]
