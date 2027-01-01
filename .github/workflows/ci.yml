@@ -98,8 +98,57 @@ jobs:
 
   audit:
     runs-on: ubuntu-latest
+    env:
+      CARGO_AUDIT_VERSION: 0.23.0
+      AUDIT_RUST_VERSION: 1.97.1
     steps:
       - uses: actions/checkout@v7.0.1
+
+      - name: Identify audit tool cache
+        id: audit-tool-key
+        shell: bash
+        run: |
+          : "${ImageOS:?}" "${ImageVersion:?}"
+          echo "key=cargo-audit-v1-${RUNNER_OS}-${RUNNER_ARCH}-${ImageOS}-${ImageVersion}-rust-${AUDIT_RUST_VERSION}-${CARGO_AUDIT_VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore cargo-audit
+        id: audit-tool-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: ${{ steps.audit-tool-key.outputs.key }}
+
+      - name: Build pinned cargo-audit
+        if: steps.audit-tool-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          rustup toolchain install "$AUDIT_RUST_VERSION" --profile minimal --no-self-update
+          cargo +"$AUDIT_RUST_VERSION" install cargo-audit \
+            --version "=$CARGO_AUDIT_VERSION" --locked --force --root "$HOME/.cargo"
+
+      - name: Verify cargo-audit
+        shell: bash
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          test "$(command -v cargo-audit)" = "$HOME/.cargo/bin/cargo-audit"
+          installed_version="$(cargo-audit --version)"
+          cargo_version="$(cargo audit --version)"
+          echo "Direct: $installed_version; cargo: $cargo_version"
+          test "$installed_version" = "cargo-audit $CARGO_AUDIT_VERSION"
+          test "$cargo_version" = "cargo-audit $CARGO_AUDIT_VERSION"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
       - uses: rustsec/audit-check@69366f33c96575abad1ee0dba8212993eecbe998  # v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+
+      # Fork PRs can restore the base cache but never publish a tool cache.
+      - name: Save cargo-audit
+        if: >-
+          steps.audit-tool-cache.outputs.cache-hit != 'true' &&
+          (github.event_name == 'push' ||
+           github.event.pull_request.head.repo.full_name == github.repository)
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: ${{ steps.audit-tool-key.outputs.key }}
