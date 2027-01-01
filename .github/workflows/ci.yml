@@ -135,7 +135,8 @@ jobs:
           cargo_version="$(cargo audit --version)"
           echo "Direct: $installed_version; cargo: $cargo_version"
           test "$installed_version" = "cargo-audit $CARGO_AUDIT_VERSION"
-          test "$cargo_version" = "cargo-audit $CARGO_AUDIT_VERSION"
+          # cargo-audit 0.23 includes the subcommand twice when invoked via Cargo.
+          test "$cargo_version" = "cargo-audit-audit $CARGO_AUDIT_VERSION"
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
       - uses: rustsec/audit-check@69366f33c96575abad1ee0dba8212993eecbe998  # v2
